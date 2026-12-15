@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
-    <title>{{ config('app.name', 'SeguimientoProyectos') }} @yield('title')</title>
+    <title>{{ config('app.name', 'SeguimientoProyectos') }} @yield('title', $title ?? '')</title>
 
     <!-- Tipografía Inter -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -67,7 +67,7 @@
     <!-- Sidebar colapsable / responsive -->
     <aside
         id="sidebar"
-        class="fixed top-16 left-0 bottom-0 w-64 glass-strong z-30 transform -translate-x-full transition-transform duration-300 ease-in-out border-r border-[var(--color-glass-border)]/60 shadow-[var(--color-glass-shadow-hover)] flex flex-col"
+        class="fixed top-16 left-0 bottom-0 w-64 glass-strong z-30 transform -translate-x-full md:translate-x-0 transition-transform duration-300 ease-in-out border-r border-[var(--color-glass-border)]/60 shadow-[var(--color-glass-shadow-hover)] flex flex-col"
     >
         <div class="p-5 border-b border-[var(--color-glass-border)]/50">
             <h2 class="text-sm font-bold text-[var(--color-glass-text)] tracking-tighter uppercase">Menú</h2>
@@ -85,9 +85,19 @@
                     </a>
                 </li>
 
+                {{-- Proyectos --}}
+                @if(auth()->user()?->hasRole('admin'))
+                    <li>
+                        <a href="{{ route('projects.index') }}"
+                           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 border {{ request()->routeIs('projects.*') ? 'bg-[var(--color-glass-primary)]/10 text-[var(--color-glass-primary)] border-[var(--color-glass-primary)]/20 shadow-sm' : 'text-[var(--color-glass-text-muted)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--color-glass-text)] border-transparent' }}">
+                            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" /></svg>
+                            Proyectos
+                        </a>
+                    </li>
+                @endif
+
                 {{-- Módulos "Próximamente" --}}
                 @foreach([
-                    'proyectos'        => 'Proyectos',
                     'tareas'           => 'Tareas',
                     'seguimiento'      => 'Seguimiento Diario',
                     'actas_reunion'    => 'Actas de Reunión',
@@ -95,12 +105,39 @@
                     'mejoras'          => 'Mejoras',
                 ] as $key => $label)
                     <li>
-                        <a href="{{ route('soon', ['modulo' => $key]) }}"
-                           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 text-[var(--color-glass-text-muted)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--color-glass-text)] border-transparent">
-                            <svg class="w-5 h-5 text-[var(--color-glass-text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                            {{ $label }}
-                            <span class="ml-auto px-2 py-0.5 rounded-full bg-[#e2e8f0] text-[var(--color-glass-text-muted)] text-[10px] font-bold">Pronto</span>
-                        </a>
+                        @php
+                            $isAdmin = auth()->user()?->hasRole('admin');
+                            $implementedModule = match ($key) {
+                                'seguimiento' => $isAdmin ? ['route' => 'daily-logs.index', 'active' => request()->routeIs('daily-logs.*')] : null,
+                                'actas_reunion' => $isAdmin ? ['route' => 'meeting-minutes.index', 'active' => request()->routeIs('meeting-minutes.*')] : null,
+                                'actas_entrega' => $isAdmin ? ['route' => 'delivery-acts.index', 'active' => request()->routeIs('delivery-acts.*')] : null,
+                                'mejoras' => $isAdmin ? ['route' => 'improvements.index', 'active' => request()->routeIs('improvements.*')] : null,
+                                default => null,
+                            };
+                        @endphp
+
+                        @if($implementedModule !== null)
+                            <a href="{{ route($implementedModule['route']) }}"
+                               class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 border {{ $implementedModule['active'] ? 'bg-[var(--color-glass-primary)]/10 text-[var(--color-glass-primary)] border-[var(--color-glass-primary)]/20 shadow-sm' : 'text-[var(--color-glass-text-muted)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--color-glass-text)] border-transparent' }}">
+                                @if($key === 'seguimiento')
+                                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+                                @elseif($key === 'actas_entrega')
+                                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                                @elseif($key === 'mejoras')
+                                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" /></svg>
+                                @else
+                                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" /></svg>
+                                @endif
+                                {{ $label }}
+                            </a>
+                        @else
+                            <a href="{{ route('soon', ['modulo' => $key]) }}"
+                               class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 text-[var(--color-glass-text-muted)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--color-glass-text)] border-transparent">
+                                <svg class="w-5 h-5 text-[var(--color-glass-text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+                                {{ $label }}
+                                <span class="ml-auto px-2 py-0.5 rounded-full bg-[#e2e8f0] text-[var(--color-glass-text-muted)] text-[10px] font-bold">Pronto</span>
+                            </a>
+                        @endif
                     </li>
                 @endforeach
             </ul>
@@ -112,15 +149,15 @@
         </div>
     </aside>
 
-    <!-- Overlay para cerrar sidebar en móviles -->
+    <!-- Overlay para cerrar sidebar en móviles (oculto por defecto) -->
     <div
         id="sidebarOverlay"
-        class="fixed inset-0 z-20 bg-black/20 backdrop-blur-sm hidden md:block transition-opacity duration-300"
-        @click="closeSidebar()"
+        class="fixed inset-0 z-20 bg-black/20 backdrop-blur-sm hidden transition-opacity duration-300"
+        onclick="closeSidebar()"
     ></div>
 
     <!-- Contenido principal -->
-    <main class="mt-16 md:mt-0 md:ml-64 min-h-screen p-4 md:p-8 relative z-10">
+    <main class="mt-16 md:ml-64 min-h-screen p-4 md:p-8 relative z-10">
         @yield('content')
     </main>
 

@@ -31,10 +31,13 @@ class LoginController extends Controller
             'password' => ['required'],
         ]);
 
-        $tooManyAttempts = RateLimiter::tooManyAttempts($request->throttleKey());
+        // Clave de rate limiting por email + IP (Laravel 12 no expone throttleKey() en Request)
+        $throttleKey = $request->input('email') . '|' . $request->ip();
+
+        $tooManyAttempts = RateLimiter::tooManyAttempts($throttleKey, 5);
 
         if ($tooManyAttempts) {
-            $seconds = RateLimiter::availableIn($request->throttleKey());
+            $seconds = RateLimiter::availableIn($throttleKey);
 
             throw ValidationException::withMessages([
                 'email' => __('demasiados_intentos_intenta_de_nuevo_en_segundos', ['seconds' => $seconds]),
@@ -42,14 +45,14 @@ class LoginController extends Controller
         }
 
         if (! Auth::attempt($request->only('email', 'password'), $request->boolean('remember'))) {
-            RateLimiter::hit($request->throttleKey());
+            RateLimiter::hit($throttleKey);
 
             throw ValidationException::withMessages([
                 'email' => __('las_credenciales_no_coinciden_con_nuestros_registros'),
             ]);
         }
 
-        RateLimiter::clear($request->throttleKey());
+        RateLimiter::clear($throttleKey);
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard'));

@@ -22,3 +22,9 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Laravel Boost skills
+/.kiro
+/.claude
+/.agents
+opencode.json

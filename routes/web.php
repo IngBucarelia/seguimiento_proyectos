@@ -4,6 +4,12 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DeliveryActs\PrintDeliveryActController;
+use App\Livewire\DailyLogs\DailyLogsIndex;
+use App\Livewire\DeliveryActs\DeliveryActsIndex;
+use App\Livewire\Improvements\ImprovementSuggestionsIndex;
+use App\Livewire\MeetingMinutes\MeetingMinutesIndex;
+use App\Livewire\Projects\ProjectsIndex;
 
 /*--------------------------------------------------------------------------
 | Autenticación interna (sin registro público libre)
@@ -22,6 +28,18 @@ Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard
 |--------------------------------------------------------------------------*/
 Route::get('/', function () {
     return auth()->check() ? redirect()->route('dashboard') : redirect()->route('login');
+});
+
+/*--------------------------------------------------------------------------
+| Proyectos (acceso exclusivo para administradores)
+|--------------------------------------------------------------------------*/
+Route::middleware(['auth', 'role:admin'])->group(function () {
+    Route::get('/projects', ProjectsIndex::class)->name('projects.index');
+    Route::get('/daily-logs', DailyLogsIndex::class)->name('daily-logs.index');
+    Route::get('/meeting-minutes', MeetingMinutesIndex::class)->name('meeting-minutes.index');
+    Route::get('/delivery-acts', DeliveryActsIndex::class)->name('delivery-acts.index');
+    Route::get('/delivery-acts/{deliveryAct}/print', PrintDeliveryActController::class)->name('delivery-acts.print');
+    Route::get('/improvements', ImprovementSuggestionsIndex::class)->name('improvements.index');
 });
 
 /*--------------------------------------------------------------------------

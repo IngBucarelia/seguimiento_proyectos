@@ -1,6 +1,8 @@
 @props(['title' => 'Modal', 'class' => null, 'width' => 'max-w-2xl'])
 
 <!-- El estado open/close lo gestiona Alpine (x-data="...") en el componente Livewire/padre. -->
+<!-- Se teletransporta a body para que ancestros con backdrop-filter/overflow no rompan el position: fixed. -->
+<template x-teleport="body">
 <div
     x-show="open"
     x-cloak
@@ -23,12 +25,12 @@
         x-transition:leave="transition ease-in duration-150"
         x-transition:leave-start="opacity-100 scale-100 translate-y-0"
         x-transition:leave-end="opacity-0 scale-92 translate-y-6"
-        class="{{ [
+        class="{{ collect([
             'glass-strong rounded-[1.6rem] border border-[var(--color-glass-border)] shadow-[var(--color-glass-shadow-hover)] flex flex-col overflow-hidden',
             'animate-[modal-enter_220ms_ease-out_forwards]',
             $width,
             $class,
-        ]->filter()->join(' ') }}"
+        ])->filter()->join(' ') }}"
     >
         <!-- Cabecera -->
         <div class="p-6 border-b border-[var(--color-glass-border)]/50 flex items-center justify-between">
@@ -55,3 +57,4 @@
         @endif
     </div>
 </div>
+</template>

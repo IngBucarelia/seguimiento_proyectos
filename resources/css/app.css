@@ -5,11 +5,41 @@
 @source '../**/*.blade.php';
 @source '../**/*.js';
 
+[x-cloak] {
+    display: none !important;
+}
+
+/* Cursor de mano global para botones activos */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+input[type='button']:not(:disabled),
+input[type='submit']:not(:disabled),
+input[type='reset']:not(:disabled) {
+    cursor: pointer;
+}
+
+/* Variables CSS personalizadas para usar con var() en clases arbitrarias */
+:root {
+    --color-glass-surface: rgba(255, 255, 255, 0.60);
+    --color-glass-surface-strong: rgba(255, 255, 255, 0.76);
+    --color-glass-border: rgba(255, 255, 255, 0.70);
+    --color-glass-border-hover: rgba(255, 255, 255, 0.84);
+    --color-glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.12);
+    --color-glass-shadow-hover: 0 14px 44px 0 rgba(31, 38, 135, 0.17);
+    --color-glass-text: #0f172a;
+    --color-glass-text-muted: #475569;
+
+    --color-glass-primary: #2563eb;
+    --color-glass-success: #059669;
+    --color-glass-danger: #dc2626;
+    --color-glass-warning: #d97706;
+}
+
 @theme {
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
 
-    /* Paleta Liquid Glass */
+    /* Paleta Liquid Glass (tokens de Tailwind) */
     --color-glass-surface: rgba(255, 255, 255, 0.60);
     --color-glass-surface-strong: rgba(255, 255, 255, 0.76);
     --color-glass-border: rgba(255, 255, 255, 0.70);
@@ -54,41 +84,39 @@
     position: fixed;
     inset: 0;
     z-index: -10;
-    width: 220%;
-    height: 220%;
+    width: 100%;
+    height: 100%;
     background:
-        radial-gradient(circle at 18% 30%, rgba(99, 102, 241, 0.17) 0%, transparent 48%),
-        radial-gradient(circle at 82% 72%, rgba(16, 185, 129, 0.14) 0%, transparent 48%),
-        radial-gradient(circle at 42% 82%, rgba(236, 72, 153, 0.12) 0%, transparent 48%),
-        radial-gradient(circle at 92% 18%, rgba(59, 130, 246, 0.10) 0%, transparent 48%);
-    background-size: 32% 32%, 26% 26%, 30% 30%, 24% 24%;
+        radial-gradient(circle at 18% 30%, rgba(99, 102, 241, 0.12) 0%, transparent 45%),
+        radial-gradient(circle at 82% 72%, rgba(16, 185, 129, 0.10) 0%, transparent 45%);
+    background-size: 30% 30%, 24% 24%;
     animation: var(--animate-ambient-move);
-    filter: blur(64px);
+    filter: blur(40px);
     pointer-events: none;
 }
 
 .glass {
-    background: rgba(255, 255, 255, 0.58);
-    backdrop-filter: blur(20px) saturate(190%);
-    -webkit-backdrop-filter: blur(20px) saturate(190%);
-    border: 1px solid rgba(255, 255, 255, 0.70);
+    background: rgba(255, 255, 255, 0.62);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.72);
     box-shadow: var(--color-glass-shadow);
 }
 
 .glass-strong {
-    background: rgba(255, 255, 255, 0.74);
-    backdrop-filter: blur(26px) saturate(210%);
-    -webkit-backdrop-filter: blur(26px) saturate(210%);
-    border: 1px solid rgba(255, 255, 255, 0.78);
+    background: rgba(255, 255, 255, 0.80);
+    backdrop-filter: blur(26px) saturate(200%);
+    -webkit-backdrop-filter: blur(26px) saturate(200%);
+    border: 1px solid rgba(255, 255, 255, 0.82);
     box-shadow: var(--color-glass-shadow-hover);
 }
 
 /* SweetAlert2 - estética translúcida Liquid Glass */
 .glass-swal-popup {
-    background: rgba(255, 255, 255, 0.84) !important;
+    background: rgba(255, 255, 255, 0.88) !important;
     backdrop-filter: blur(24px) saturate(220%);
     -webkit-backdrop-filter: blur(24px) saturate(220%);
-    border: 1px solid rgba(255, 255, 255, 0.78) !important;
+    border: 1px solid rgba(255, 255, 255, 0.80) !important;
     box-shadow: var(--color-glass-shadow-hover) !important;
     border-radius: 18px !important;
 }
@@ -111,10 +139,10 @@
     color: var(--color-glass-text) !important;
 }
 .glass-swal-toast {
-    background: rgba(255, 255, 255, 0.86) !important;
+    background: rgba(255, 255, 255, 0.90) !important;
     backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
-    border: 1px solid rgba(255, 255, 255, 0.8) !important;
+    border: 1px solid rgba(255, 255, 255, 0.85) !important;
     box-shadow: var(--color-glass-shadow) !important;
     border-radius: 12px !important;
     padding: 10px 16px !important;
