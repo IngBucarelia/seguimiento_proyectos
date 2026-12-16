@@ -81,7 +81,7 @@
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4M5 7v4l4 4m0-4V4m4 4v12m-4-4h12" />
                     </svg>
-                    ✨ Generar con IAa
+                    ✨ Generar con IA
                 </x-glass-button>
                 <livewire:ai.module-ai-generator-modal module="improvements" />
             </div>
