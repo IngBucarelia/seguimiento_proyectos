@@ -96,6 +96,17 @@
                     </li>
                 @endif
 
+                {{-- Requisitos ERS --}}
+                @if(auth()->user()?->hasRole('admin'))
+                    <li>
+                        <a href="{{ route('requirements-specs.index') }}"
+                           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 border {{ request()->routeIs('requirements-specs.*') ? 'bg-[var(--color-glass-primary)]/10 text-[var(--color-glass-primary)] border-[var(--color-glass-primary)]/20 shadow-sm' : 'text-[var(--color-glass-text-muted)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--color-glass-text)] border-transparent' }}">
+                            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6z" /><path stroke-linecap="round" stroke-linejoin="round" d="M14 2v6h6M9 13h6M9 17h6" /></svg>
+                            Requisitos (ERS)
+                        </a>
+                    </li>
+                @endif
+
                 {{-- Módulos "Próximamente" --}}
                 @foreach([
                     'tareas'           => 'Tareas',
@@ -108,10 +119,11 @@
                         @php
                             $isAdmin = auth()->user()?->hasRole('admin');
                             $implementedModule = match ($key) {
+                                'tareas' => $isAdmin ? ['route' => 'tasks.index', 'active' => request()->routeIs('tasks.*')] : null,
                                 'seguimiento' => $isAdmin ? ['route' => 'daily-logs.index', 'active' => request()->routeIs('daily-logs.*')] : null,
                                 'actas_reunion' => $isAdmin ? ['route' => 'meeting-minutes.index', 'active' => request()->routeIs('meeting-minutes.*')] : null,
                                 'actas_entrega' => $isAdmin ? ['route' => 'delivery-acts.index', 'active' => request()->routeIs('delivery-acts.*')] : null,
-                                'mejoras' => $isAdmin ? ['route' => 'improvements.index', 'active' => request()->routeIs('improvements.*')] : null,
+                                'mejoras' => $isAdmin ? ['route' => 'improvement-suggestions.index', 'active' => request()->routeIs('improvement-suggestions.*')] : null,
                                 default => null,
                             };
                         @endphp
@@ -119,7 +131,9 @@
                         @if($implementedModule !== null)
                             <a href="{{ route($implementedModule['route']) }}"
                                class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 border {{ $implementedModule['active'] ? 'bg-[var(--color-glass-primary)]/10 text-[var(--color-glass-primary)] border-[var(--color-glass-primary)]/20 shadow-sm' : 'text-[var(--color-glass-text-muted)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--color-glass-text)] border-transparent' }}">
-                                @if($key === 'seguimiento')
+                                @if($key === 'tareas')
+                                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" /></svg>
+                                @elseif($key === 'seguimiento')
                                     <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
                                 @elseif($key === 'actas_entrega')
                                     <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
@@ -160,6 +174,10 @@
     <main class="mt-16 md:ml-64 min-h-screen p-4 md:p-8 relative z-10">
         @yield('content')
     </main>
+
+    @if(auth()->user()?->hasRole('admin'))
+        <livewire:ai.floating-ai-assistant />
+    @endif
 
     @livewireScripts
     <script>

@@ -8,12 +8,14 @@ use App\Models\Project;
 use App\Models\Task;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Throwable;
 
 class TasksIndex extends Component
 {
@@ -39,7 +41,9 @@ class TasksIndex extends Component
 
     public ?int $viewingTaskId = null;
 
-    public ?string $projectId = null;
+    public string $projectId = '';
+
+    public string $code = '';
 
     public string $title = '';
 
@@ -47,7 +51,9 @@ class TasksIndex extends Component
 
     public string $priority = Task::PRIORITY_MEDIUM;
 
-    public string $status = Task::STATUS_OPEN;
+    public string $status = Task::STATUS_PENDING;
+
+    public string $dueDate = '';
 
     public function updatedSearch(): void
     {
@@ -69,6 +75,13 @@ class TasksIndex extends Component
         $this->resetPage();
     }
 
+    public function updatedProjectId(mixed $value): void
+    {
+        if (! $this->editingTaskId && is_numeric($value)) {
+            $this->code = Task::suggestNextCode((int) $value);
+        }
+    }
+
     public function updatedShowDetailModal(bool $value): void
     {
         if (! $value) {
@@ -78,10 +91,7 @@ class TasksIndex extends Component
 
     public function clearFilters(): void
     {
-        $this->search = '';
-        $this->projectFilter = 'all';
-        $this->statusFilter = 'all';
-        $this->priorityFilter = 'all';
+        $this->reset(['search', 'projectFilter', 'statusFilter', 'priorityFilter']);
         $this->resetPage();
     }
 
@@ -93,6 +103,41 @@ class TasksIndex extends Component
         $this->showDetailModal = false;
         $this->viewingTaskId = null;
         $this->showFormModal = true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    #[On('ai-prefill-tasks')]
+    public function prefillFromAi(array $data = [], ?int $projectId = null): void
+    {
+        Gate::authorize('use-ai');
+        Gate::authorize('create', Task::class);
+
+        $this->resetForm();
+        $this->showDetailModal = false;
+        $this->viewingTaskId = null;
+
+        $priority = (string) ($data['priority'] ?? Task::PRIORITY_MEDIUM);
+        $status = (string) ($data['status'] ?? Task::STATUS_PENDING);
+
+        $this->projectId = $projectId !== null
+            ? (string) $projectId
+            : (string) ($data['projectId'] ?? $data['project_id'] ?? '');
+        $this->code = trim((string) ($data['code'] ?? ''));
+        $this->title = trim((string) ($data['title'] ?? ''));
+        $this->description = (string) ($data['description'] ?? '');
+        $this->priority = array_key_exists($priority, Task::priorities()) ? $priority : Task::PRIORITY_MEDIUM;
+        $this->status = array_key_exists($status, Task::statuses()) ? $status : Task::STATUS_PENDING;
+        $this->dueDate = filled($data['dueDate'] ?? null) ? (string) $data['dueDate'] : '';
+
+        $this->showFormModal = true;
+    }
+
+    #[On('refresh-module-data')]
+    public function refreshFromAi(): void
+    {
+        $this->resetPage();
     }
 
     public function openEditModal(int $taskId): void
@@ -113,141 +158,166 @@ class TasksIndex extends Component
 
         Gate::authorize('view', $task);
 
-        $this->resetValidation();
         $this->viewingTaskId = $task->id;
         $this->showFormModal = false;
         $this->showDetailModal = true;
     }
 
-    public function save(): void
+    public function editFromDetail(): void
     {
-        $editingTask = null;
-
-        if ($this->editingTaskId !== null) {
-            $editingTask = Task::query()->findOrFail($this->editingTaskId);
-            Gate::authorize('update', $editingTask);
-        } else {
-            Gate::authorize('create', Task::class);
+        if ($this->viewingTaskId === null) {
+            return;
         }
 
-        $this->projectId = filled($this->projectId) ? trim((string) $this->projectId) : null;
-        $this->title = trim($this->title);
-        $this->description = trim($this->description);
-        $this->priority = strtolower(trim($this->priority));
-        $this->status = strtolower(trim($this->status));
-
-        $this->validate($this->rules(), $this->messages());
-
-        $data = [
-            'project_id' => (int) $this->projectId,
-            'title' => $this->title,
-            'description' => $this->description !== '' ? $this->description : null,
-            'priority' => $this->priority,
-            'status' => $this->status,
-        ];
-
-        if ($editingTask !== null) {
-            $editingTask->update($data);
-            $message = "Tarea {$editingTask->code} actualizada correctamente.";
-        } else {
-            $data['code'] = $this->generateTaskCode((int) $this->projectId);
-            $task = Task::query()->create($data);
-            $message = "Tarea {$task->code} creada correctamente.";
-        }
-
-        $this->showFormModal = false;
-        $this->resetForm();
-
-        $this->dispatch('toast', type: 'success', message: $message);
+        $this->openEditModal($this->viewingTaskId);
     }
 
-    public function updateStatus(int $taskId, string $status): void
+    public function save(): void
     {
-        $task = Task::query()->findOrFail($taskId);
+        if ($this->editingTaskId !== null) {
+            $this->update();
+        } else {
+            $this->create();
+        }
+    }
+
+    private function create(): void
+    {
+        Gate::authorize('create', Task::class);
+
+        $validated = $this->validate($this->rules());
+
+        $task = new Task($validated);
+        $task->created_by = Auth::id();
+        $task->save();
+
+        $this->resetForm();
+        $this->showFormModal = false;
+
+        $this->dispatch('task-saved');
+        $this->dispatch('toast', [
+            'type' => 'success',
+            'message' => 'Tarea creada exitosamente',
+        ]);
+    }
+
+    private function update(): void
+    {
+        $task = Task::query()->findOrFail($this->editingTaskId);
 
         Gate::authorize('update', $task);
 
-        $newStatus = strtolower(trim($status));
+        $validated = $this->validate($this->rules());
 
-        if (! array_key_exists($newStatus, Task::statuses())) {
-            $this->dispatch('toast', type: 'error', message: 'El estado seleccionado no es válido.');
+        $task->fill($validated);
+        $task->save();
 
-            return;
-        }
+        $this->resetForm();
+        $this->showFormModal = false;
 
-        if ($task->status === $newStatus) {
-            return;
-        }
-
-        $task->update(['status' => $newStatus]);
-
-        $statusLabel = Task::statuses()[$newStatus] ?? $newStatus;
-
-        $this->dispatch(
-            'toast',
-            type: 'success',
-            message: "Tarea {$task->code} actualizada a «{$statusLabel}».",
-        );
+        $this->dispatch('task-saved');
+        $this->dispatch('toast', [
+            'type' => 'success',
+            'message' => 'Tarea actualizada exitosamente',
+        ]);
     }
 
-    public function confirmDeleteTask(int $taskId): void
+    public function quickUpdateStatus(int $taskId, string $newStatus): void
+    {
+        try {
+            $task = Task::query()->findOrFail($taskId);
+
+            Gate::authorize('update', $task);
+
+            if (! array_key_exists($newStatus, Task::statuses())) {
+                $this->dispatch('toast', [
+                    'type' => 'error',
+                    'message' => 'Estado no válido',
+                ]);
+
+                return;
+            }
+
+            $task->status = $newStatus;
+            $task->save();
+
+            $this->dispatch('toast', [
+                'type' => 'success',
+                'message' => 'Estado actualizado',
+            ]);
+        } catch (Throwable $e) {
+            $this->dispatch('toast', [
+                'type' => 'error',
+                'message' => 'Error al actualizar el estado',
+            ]);
+        }
+    }
+
+    #[On('confirm-delete-task')]
+    public function confirmDelete(int $taskId): void
     {
         $task = Task::query()->findOrFail($taskId);
 
         Gate::authorize('delete', $task);
 
-        $code = e($task->code);
-        $title = e($task->title);
-
-        $this->dispatch(
-            'confirm-delete',
-            id: $task->id,
-            model: 'task',
-            title: '¿Eliminar tarea?',
-            text: "La tarea <strong>{$code}</strong> — <strong>{$title}</strong> se eliminará del listado. Esta acción no se puede deshacer.",
-        );
+        $this->dispatch('show-delete-confirmation', [
+            'taskId' => $task->id,
+            'code' => $task->code,
+            'title' => $task->title,
+        ]);
     }
 
-    #[On('confirmed-delete')]
-    public function handleConfirmedDelete(int|string|null $id = null, ?string $model = null): void
+    #[On('delete-task')]
+    public function delete(int $taskId): void
     {
-        if ($model !== 'task' || ! is_numeric($id)) {
-            return;
+        try {
+            $task = Task::query()->findOrFail($taskId);
+
+            Gate::authorize('delete', $task);
+
+            $task->delete();
+
+            $this->dispatch('toast', [
+                'type' => 'success',
+                'message' => 'Tarea eliminada exitosamente',
+            ]);
+        } catch (Throwable $e) {
+            $this->dispatch('toast', [
+                'type' => 'error',
+                'message' => 'Error al eliminar la tarea',
+            ]);
         }
+    }
 
-        $task = Task::query()->find((int) $id);
+    private function resetForm(): void
+    {
+        $this->reset([
+            'editingTaskId',
+            'projectId',
+            'code',
+            'title',
+            'description',
+            'priority',
+            'status',
+            'dueDate',
+        ]);
 
-        if ($task === null) {
-            $this->dispatch('toast', type: 'error', message: 'La tarea ya no existe o fue eliminada.');
+        $this->priority = Task::PRIORITY_MEDIUM;
+        $this->status = Task::STATUS_PENDING;
 
-            return;
-        }
+        $this->resetValidation();
+    }
 
-        Gate::authorize('delete', $task);
-
-        $taskId = $task->id;
-        $taskCode = $task->code;
-        $taskTitle = $task->title;
-
-        $task->delete();
-
-        if ($this->viewingTaskId === $taskId) {
-            $this->showDetailModal = false;
-            $this->viewingTaskId = null;
-        }
-
-        if ($this->editingTaskId === $taskId) {
-            $this->showFormModal = false;
-            $this->resetForm();
-        }
-
-        $this->resetPage();
-
-        $this->dispatch(
-            'toast',
-            type: 'success',
-            message: "Tarea {$taskCode} «{$taskTitle}» eliminada correctamente.",
-        );
+    private function fillForm(Task $task): void
+    {
+        $this->editingTaskId = $task->id;
+        $this->projectId = (string) $task->project_id;
+        $this->code = $task->code;
+        $this->title = $task->title;
+        $this->description = $task->description ?? '';
+        $this->priority = $task->priority;
+        $this->status = $task->status;
+        $this->dueDate = $task->due_date?->toDateString() ?? '';
     }
 
     public function render(): View
@@ -281,14 +351,17 @@ class TasksIndex extends Component
             ->pluck('aggregate', 'status');
 
         $totalTasks = (int) $statusCounts->sum();
-        $completedTasks = (int) ($statusCounts[Task::STATUS_COMPLETED] ?? 0);
+        $completedTasks = (int) ($statusCounts[Task::STATUS_DONE] ?? 0);
         $inProgressTasks = (int) ($statusCounts[Task::STATUS_IN_PROGRESS] ?? 0);
+        $reviewTasks = (int) ($statusCounts[Task::STATUS_REVIEW] ?? 0);
+        $pendingTasks = (int) ($statusCounts[Task::STATUS_PENDING] ?? 0);
 
         $stats = [
             'total' => $totalTasks,
-            'open' => $totalTasks - $completedTasks,
+            'pending' => $pendingTasks,
             'in_progress' => $inProgressTasks,
-            'completed' => $completedTasks,
+            'review' => $reviewTasks,
+            'done' => $completedTasks,
             'progress' => $totalTasks > 0 ? round(($completedTasks / $totalTasks) * 100, 1) : 0.0,
         ];
 
@@ -301,20 +374,12 @@ class TasksIndex extends Component
             || $statusFilter !== 'all'
             || $priorityFilter !== 'all';
 
-        $exportQuery = array_filter([
-            'search' => $searchTerm,
-            'project' => $projectFilter !== 'all' ? $projectFilter : null,
-            'status' => $statusFilter !== 'all' ? $statusFilter : null,
-            'priority' => $priorityFilter !== 'all' ? $priorityFilter : null,
-        ], static fn (mixed $value): bool => filled($value));
-
         return view('livewire.tasks.tasks-index', [
             'tasks' => $tasks,
             'projects' => $projects,
             'stats' => $stats,
             'viewingTask' => $viewingTask,
             'hasActiveFilters' => $hasActiveFilters,
-            'exportUrl' => route('tasks.export', $exportQuery),
         ])->extends('layouts.app')->title('| Tareas');
     }
 
@@ -331,83 +396,55 @@ class TasksIndex extends Component
                 'integer',
                 Rule::exists('projects', 'id')->whereNull('deleted_at'),
             ],
-            'title' => ['required', 'string', 'max:180'],
-            'description' => ['nullable', 'string', 'max:10000'],
-            'priority' => ['required', 'string', Rule::in(array_keys(Task::priorities()))],
-            'status' => ['required', 'string', Rule::in(array_keys(Task::statuses()))],
+            'code' => [
+                'required',
+                'string',
+                'max:25',
+                'uppercase',
+                Rule::unique('tasks', 'code')->ignore($this->editingTaskId)->whereNull('deleted_at'),
+            ],
+            'title' => [
+                'required',
+                'string',
+                'max:180',
+            ],
+            'description' => [
+                'nullable',
+                'string',
+                'max:5000',
+            ],
+            'priority' => [
+                'required',
+                'string',
+                Rule::in(array_keys(Task::priorities())),
+            ],
+            'status' => [
+                'required',
+                'string',
+                Rule::in(array_keys(Task::statuses())),
+            ],
+            'dueDate' => [
+                'nullable',
+                'date',
+            ],
         ];
     }
 
     /**
-     * Custom validation messages in Spanish.
+     * Custom attribute names for validation messages.
      *
      * @return array<string, string>
      */
-    protected function messages(): array
+    protected function validationAttributes(): array
     {
         return [
-            'projectId.required' => 'Selecciona el proyecto de la tarea.',
-            'projectId.integer' => 'El proyecto seleccionado no es válido.',
-            'projectId.exists' => 'El proyecto seleccionado no existe o fue eliminado.',
-            'title.required' => 'El título de la tarea es obligatorio.',
-            'title.string' => 'El título debe ser un texto válido.',
-            'title.max' => 'El título no puede superar los 180 caracteres.',
-            'description.string' => 'La descripción debe ser un texto válido.',
-            'description.max' => 'La descripción no puede superar los 10000 caracteres.',
-            'priority.required' => 'Selecciona la prioridad de la tarea.',
-            'priority.in' => 'La prioridad seleccionada no es válida.',
-            'status.required' => 'Selecciona el estado de la tarea.',
-            'status.in' => 'El estado seleccionado no es válido.',
+            'projectId' => 'proyecto',
+            'code' => 'código',
+            'title' => 'título',
+            'description' => 'descripción',
+            'priority' => 'prioridad',
+            'status' => 'estado',
+            'dueDate' => 'fecha límite',
         ];
-    }
-
-    private function resetForm(): void
-    {
-        $this->resetValidation();
-        $this->editingTaskId = null;
-        $this->projectId = null;
-        $this->title = '';
-        $this->description = '';
-        $this->priority = Task::PRIORITY_MEDIUM;
-        $this->status = Task::STATUS_OPEN;
-    }
-
-    private function fillForm(Task $task): void
-    {
-        $this->resetValidation();
-        $this->editingTaskId = $task->id;
-        $this->projectId = $task->project_id !== null ? (string) $task->project_id : null;
-        $this->title = $task->title;
-        $this->description = (string) ($task->description ?? '');
-        $this->priority = $task->priority ?? Task::PRIORITY_MEDIUM;
-        $this->status = $task->status ?? Task::STATUS_OPEN;
-    }
-
-    private function generateTaskCode(int $projectId): string
-    {
-        $project = Project::query()->findOrFail($projectId);
-        $prefix = strtoupper(trim((string) $project->code));
-        $prefix = substr($prefix !== '' ? $prefix : 'TAREA', 0, 12);
-        $pattern = '/^'.preg_quote($prefix, '/').'-(\d+)$/';
-        $max = 0;
-
-        $codes = Task::query()
-            ->where('code', 'like', $prefix.'-%')
-            ->pluck('code');
-
-        foreach ($codes as $code) {
-            if (preg_match($pattern, (string) $code, $matches) === 1) {
-                $max = max($max, (int) $matches[1]);
-            }
-        }
-
-        $next = $max + 1;
-
-        do {
-            $candidate = sprintf('%s-%02d', $prefix, $next);
-            $next++;
-        } while (Task::query()->where('code', $candidate)->exists());
-
-        return $candidate;
     }
 }

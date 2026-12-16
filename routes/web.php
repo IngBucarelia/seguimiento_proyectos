@@ -1,15 +1,17 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\LogoutController;
-use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\DeliveryActs\PrintDeliveryActController;
+use App\Http\Controllers\DocumentPdf\DocumentPdfController;
 use App\Livewire\DailyLogs\DailyLogsIndex;
+use App\Livewire\Dashboard\ExecutiveDashboard;
 use App\Livewire\DeliveryActs\DeliveryActsIndex;
 use App\Livewire\Improvements\ImprovementSuggestionsIndex;
 use App\Livewire\MeetingMinutes\MeetingMinutesIndex;
 use App\Livewire\Projects\ProjectsIndex;
+use App\Livewire\Requirements\RequirementsSpecsIndex;
+use App\Livewire\Tasks\TasksIndex;
+use Illuminate\Support\Facades\Route;
 
 /*--------------------------------------------------------------------------
 | Autenticación interna (sin registro público libre)
@@ -19,9 +21,9 @@ Route::post('/login', [LoginController::class, 'store'])->name('login.store')->m
 Route::post('/logout', [LogoutController::class, 'destroy'])->name('logout')->middleware('auth');
 
 /*--------------------------------------------------------------------------
-| Dashboard (módulo activo en la Parte 1)
+| Dashboard (módulo activo)
 |--------------------------------------------------------------------------*/
-Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard')->middleware('auth');
+Route::get('/dashboard', ExecutiveDashboard::class)->name('dashboard')->middleware('auth');
 
 /*--------------------------------------------------------------------------
 | Raíz: redirige al dashboard si hay sesión, de lo contrario al login
@@ -31,15 +33,24 @@ Route::get('/', function () {
 });
 
 /*--------------------------------------------------------------------------
-| Proyectos (acceso exclusivo para administradores)
+| Proyectos, Tareas y Seguimiento (acceso exclusivo para administradores)
 |--------------------------------------------------------------------------*/
 Route::middleware(['auth', 'role:admin'])->group(function () {
     Route::get('/projects', ProjectsIndex::class)->name('projects.index');
+    Route::get('/tasks', TasksIndex::class)->name('tasks.index');
     Route::get('/daily-logs', DailyLogsIndex::class)->name('daily-logs.index');
     Route::get('/meeting-minutes', MeetingMinutesIndex::class)->name('meeting-minutes.index');
     Route::get('/delivery-acts', DeliveryActsIndex::class)->name('delivery-acts.index');
-    Route::get('/delivery-acts/{deliveryAct}/print', PrintDeliveryActController::class)->name('delivery-acts.print');
-    Route::get('/improvements', ImprovementSuggestionsIndex::class)->name('improvements.index');
+    Route::get('/requirements-specs', RequirementsSpecsIndex::class)->name('requirements-specs.index');
+    Route::get('/improvements', ImprovementSuggestionsIndex::class)->name('improvement-suggestions.index');
+
+    // Rutas de generación centralizada de PDF corporativo
+    Route::get('/meeting-minutes/{minute}/generate', [DocumentPdfController::class, 'meetingMinute'])->name('meeting-minute.generate');
+    Route::get('/delivery-acts/{deliveryAct}/generate', [DocumentPdfController::class, 'deliveryAct'])->name('delivery-act.generate');
+    Route::get('/requirements-specs/{softwareRequirementSpec}/generate', [DocumentPdfController::class, 'requirementSpec'])->name('requirement-spec.generate');
+    Route::get('/daily-logs/report/generate', [DocumentPdfController::class, 'dailyLogsReport'])->name('daily-logs-report.generate');
+    Route::get('/project-report/{project}/generate', [DocumentPdfController::class, 'projectReport'])->name('project-report.generate');
+    Route::get('/improvements/report/generate', [DocumentPdfController::class, 'improvementsReport'])->name('improvements-report.generate');
 });
 
 /*--------------------------------------------------------------------------

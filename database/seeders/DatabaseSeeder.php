@@ -24,6 +24,7 @@ class DatabaseSeeder extends Seeder
             DailyLogSeeder::class,
             MeetingMinuteSeeder::class,
             DeliveryActSeeder::class,
+            SoftwareRequirementSpecSeeder::class,
             ImprovementSuggestionSeeder::class,
         ]);
     }

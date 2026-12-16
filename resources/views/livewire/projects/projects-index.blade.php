@@ -28,6 +28,13 @@
                 </svg>
                 Nuevo Proyecto
             </x-glass-button>
+            <x-glass-button variant="success" wire:click="$dispatch('open-ai-generator', { module: 'projects' })" class="gap-2 shrink-0">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4M5 7v4l4 4m0-4V4m4 4v12m-4-4h12" />
+                </svg>
+                ✨ Generar con IA
+            </x-glass-button>
+            <livewire:ai.module-ai-generator-modal module="projects" />
         </div>
     </div>
 
@@ -213,6 +220,30 @@
                                             </svg>
                                         </button>
 
+                                        <a
+                                            href="{{ route('project-report.generate', $project) }}"
+                                            target="_blank"
+                                            rel="noopener"
+                                            title="Vista previa PDF"
+                                            aria-label="Ver vista previa PDF del proyecto {{ $project->name }}"
+                                            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-glass-border)] bg-white/50 text-[var(--color-glass-text-muted)] transition-colors hover:border-[#7c3aed]/40 hover:bg-[#ede9fe] hover:text-[#7c3aed] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]"
+                                        >
+                                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                                            </svg>
+                                        </a>
+
+                                        <a
+                                            href="{{ route('project-report.generate', ['project' => $project, 'download' => 1]) }}"
+                                            title="Descargar PDF"
+                                            aria-label="Descargar PDF del proyecto {{ $project->name }}"
+                                            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-glass-border)] bg-white/50 text-[var(--color-glass-text-muted)] transition-colors hover:border-[#059669]/40 hover:bg-[#d1fae5] hover:text-[#059669] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#059669]"
+                                        >
+                                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                            </svg>
+                                        </a>
+
                                         <button
                                             type="button"
                                             wire:click="openEditModal({{ $project->id }})"
@@ -303,6 +334,13 @@
                             <p class="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-glass-text-muted)]">Fecha de creación</p>
                             <p class="text-sm font-medium text-[var(--color-glass-text)] mt-1">{{ $viewingProject->created_at?->format('d/m/Y H:i') ?? '—' }}</p>
                         </div>
+                        <div class="rounded-xl border border-[var(--color-glass-border)] bg-white/35 p-4">
+                            <p class="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-glass-text-muted)]">Documentos ERS</p>
+                            <p class="text-sm font-medium text-[var(--color-glass-text)] mt-1">
+                                {{ $viewingProject->requirement_specs_count ?? 0 }} registrado(s)
+                                <a href="{{ route('requirements-specs.index', ['project' => $viewingProject->id]) }}" class="ml-1 font-semibold text-[var(--color-glass-primary)] hover:underline">Ver requisitos</a>
+                            </p>
+                        </div>
                     </div>
                 </div>
             @else
@@ -312,6 +350,26 @@
             <x-slot name="footer">
                 <x-glass-button variant="ghost" type="button" @click="open = false">Cerrar</x-glass-button>
                 @if($viewingProject)
+                    <a
+                        href="{{ route('project-report.generate', $viewingProject) }}"
+                        target="_blank"
+                        rel="noopener"
+                        class="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-glass-border)] bg-transparent px-4 py-2 text-sm font-medium text-[var(--color-glass-text)] transition-all duration-200 hover:bg-[#f8fafc] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] focus-visible:ring-offset-2"
+                    >
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                        </svg>
+                        Vista previa PDF
+                    </a>
+                    <a
+                        href="{{ route('project-report.generate', ['project' => $viewingProject, 'download' => 1]) }}"
+                        class="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-glass-border)] bg-transparent px-4 py-2 text-sm font-medium text-[var(--color-glass-text)] transition-all duration-200 hover:bg-[#f8fafc] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] focus-visible:ring-offset-2"
+                    >
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        Descargar PDF
+                    </a>
                     <x-glass-button variant="primary" wire:click="openEditModal({{ $viewingProject->id }})" class="gap-2">
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />

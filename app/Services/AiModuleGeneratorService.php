@@ -1,0 +1,1914 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Exceptions\AiException;
+use App\Models\DailyLog;
+use App\Models\DailyLogItem;
+use App\Models\DeliveryAct;
+use App\Models\ImprovementSuggestion;
+use App\Models\MeetingMinute;
+use App\Models\Project;
+use App\Models\SoftwareRequirementSpec;
+use App\Models\Task;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Throwable;
+
+class AiModuleGeneratorService
+{
+    public const MODULE_PROJECTS = 'projects';
+
+    public const MODULE_TASKS = 'tasks';
+
+    public const MODULE_DAILY_LOGS = 'daily_logs';
+
+    public const MODULE_MEETING_MINUTES = 'meeting_minutes';
+
+    public const MODULE_DELIVERY_ACTS = 'delivery_acts';
+
+    public const MODULE_REQUIREMENTS_SPECS = 'requirements_specs';
+
+    public const MODULE_IMPROVEMENTS = 'improvements';
+
+    /**
+     * @var array<string, array{label: string, plural: string, requires_project: bool, allows_project: bool, hint: string}>
+     */
+    private const MODULES = [
+        self::MODULE_PROJECTS => [
+            'label' => 'Proyecto',
+            'plural' => 'Proyectos',
+            'requires_project' => false,
+            'allows_project' => false,
+            'hint' => 'Ej.: Crea un proyecto de tienda en línea con inicio el 5 de enero de 2027 y fin el 30 de marzo de 2027.',
+        ],
+        self::MODULE_TASKS => [
+            'label' => 'Tarea',
+            'plural' => 'Tareas',
+            'requires_project' => true,
+            'allows_project' => true,
+            'hint' => 'Ej.: Crea una tarea de alta prioridad para diseñar el módulo de reportes con fecha límite el 20 de diciembre de 2026.',
+        ],
+        self::MODULE_DAILY_LOGS => [
+            'label' => 'Seguimiento diario',
+            'plural' => 'Seguimiento Diario',
+            'requires_project' => false,
+            'allows_project' => true,
+            'hint' => 'Ej.: Registra mi jornada de hoy: de 8:00 a 10:00 trabajé en análisis de requisitos y de 10:15 a 12:00 en desarrollo del módulo de usuarios.',
+        ],
+        self::MODULE_MEETING_MINUTES => [
+            'label' => 'Acta de reunión',
+            'plural' => 'Actas de Reunión',
+            'requires_project' => false,
+            'allows_project' => true,
+            'hint' => 'Ej.: Redacta el acta de una reunión de seguimiento del proyecto con asistentes, acuerdos y compromisos.',
+        ],
+        self::MODULE_DELIVERY_ACTS => [
+            'label' => 'Acta de entrega',
+            'plural' => 'Actas de Entrega',
+            'requires_project' => true,
+            'allows_project' => true,
+            'hint' => 'Ej.: Crea un acta de entrega de la versión 1.0 con los entregables del módulo de inventario y los criterios de aceptación.',
+        ],
+        self::MODULE_REQUIREMENTS_SPECS => [
+            'label' => 'Documento ERS',
+            'plural' => 'Requisitos (ERS)',
+            'requires_project' => true,
+            'allows_project' => true,
+            'hint' => 'Ej.: Genera un ERS completo para el sistema de gestión de inventario con alcance, roles, requisitos funcionales, no funcionales y reglas de negocio.',
+        ],
+        self::MODULE_IMPROVEMENTS => [
+            'label' => 'Propuesta de mejora',
+            'plural' => 'Mejoras',
+            'requires_project' => true,
+            'allows_project' => true,
+            'hint' => 'Ej.: Propón una mejora para automatizar las notificaciones de tareas vencidas y describe el beneficio esperado.',
+        ],
+    ];
+
+    public function __construct(protected AiClientService $aiClient) {}
+
+    /**
+     * @return array<string, array{label: string, plural: string, requires_project: bool, allows_project: bool, hint: string}>
+     */
+    public function modules(): array
+    {
+        return self::MODULES;
+    }
+
+    /**
+     * @return array{label: string, plural: string, requires_project: bool, allows_project: bool, hint: string}
+     */
+    public function moduleMeta(string $module): array
+    {
+        if (! array_key_exists($module, self::MODULES)) {
+            throw new AiException('El módulo seleccionado para IA no es válido.');
+        }
+
+        return self::MODULES[$module];
+    }
+
+    public function moduleLabel(string $module): string
+    {
+        return $this->moduleMeta($module)['label'];
+    }
+
+    public function requiresProject(string $module): bool
+    {
+        return $this->moduleMeta($module)['requires_project'];
+    }
+
+    public function allowsProject(string $module): bool
+    {
+        return $this->moduleMeta($module)['allows_project'];
+    }
+
+    /**
+     * Generates and normalizes a module payload from the user prompt and context.
+     *
+     * @return array{data: array<string, mixed>, raw: string}
+     *
+     * @throws AiException
+     */
+    public function generate(
+        string $module,
+        string $prompt,
+        ?int $projectId = null,
+        string $contextText = '',
+        ?string $model = null,
+    ): array {
+        $this->moduleMeta($module);
+
+        $project = $projectId !== null ? Project::query()->find($projectId) : null;
+
+        $systemPrompt = $this->moduleSystemPrompt($module, $project);
+        $userContent = 'Solicitud del usuario:'."\n".trim($prompt);
+
+        if (trim($contextText) !== '') {
+            $userContent .= "\n\nContexto de archivos adjuntos:"."\n".trim($contextText);
+        }
+
+        $response = $this->aiClient->chatJson(
+            [
+                ['role' => 'system', 'content' => $systemPrompt],
+                ['role' => 'user', 'content' => $userContent],
+            ],
+            (string) ($model ?? ''),
+            (float) config('ai.temperature', 0.2),
+        );
+
+        $payload = $this->unwrapModuleData($response['data']);
+        $normalized = $this->normalize($module, $payload, $project?->id, false);
+
+        return [
+            'data' => $normalized,
+            'raw' => $response['raw'],
+        ];
+    }
+
+    /**
+     * Normalizes and validates raw AI data into the module form shape.
+     *
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     *
+     * @throws AiException
+     */
+    public function normalize(string $module, array $raw, ?int $projectId = null, bool $requireProject = false): array
+    {
+        $this->moduleMeta($module);
+
+        if ($requireProject && $this->requiresProject($module) && $projectId === null) {
+            throw new AiException('Selecciona un proyecto asociado antes de continuar.');
+        }
+
+        return match ($module) {
+            self::MODULE_PROJECTS => $this->normalizeProjects($raw),
+            self::MODULE_TASKS => $this->normalizeTasks($raw, $projectId),
+            self::MODULE_DAILY_LOGS => $this->normalizeDailyLogs($raw, $projectId),
+            self::MODULE_MEETING_MINUTES => $this->normalizeMeetingMinutes($raw),
+            self::MODULE_DELIVERY_ACTS => $this->normalizeDeliveryActs($raw),
+            self::MODULE_REQUIREMENTS_SPECS => $this->normalizeRequirementsSpec($raw),
+            self::MODULE_IMPROVEMENTS => $this->normalizeImprovements($raw),
+        };
+    }
+
+    /**
+     * Creates a module record from normalized AI data and returns safe metadata.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{module: string, label: string, code: ?string, record_url: string, pdf_url: ?string}
+     *
+     * @throws AiException
+     */
+    public function createRecord(
+        string $module,
+        array $data,
+        ?int $projectId,
+        int $userId,
+        ?string $userName = null,
+    ): array {
+        $this->moduleMeta($module);
+
+        $project = null;
+
+        if ($module !== self::MODULE_PROJECTS) {
+            if ($this->requiresProject($module)) {
+                $project = $this->resolveProject($projectId, true);
+            } elseif ($projectId !== null) {
+                $project = $this->resolveProject($projectId, false);
+            }
+        }
+
+        $normalized = $this->normalize($module, $data, $project?->id, $this->requiresProject($module));
+
+        return match ($module) {
+            self::MODULE_PROJECTS => $this->createProjectRecord($normalized, $userId),
+            self::MODULE_TASKS => $this->createTaskRecord($normalized, $project, $userId),
+            self::MODULE_DAILY_LOGS => $this->createDailyLogRecord($normalized, $project, $userId),
+            self::MODULE_MEETING_MINUTES => $this->createMeetingMinuteRecord($normalized, $project, $userId),
+            self::MODULE_DELIVERY_ACTS => $this->createDeliveryActRecord($normalized, $project, $userId, $userName),
+            self::MODULE_REQUIREMENTS_SPECS => $this->createRequirementSpecRecord($normalized, $project, $userId, $userName),
+            self::MODULE_IMPROVEMENTS => $this->createImprovementRecord($normalized, $project, $userId),
+        };
+    }
+
+    /**
+     * Builds a compact preview for a normalized module payload.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{title: string, lines: array<int, array{label: string, value: string}>}
+     */
+    public function preview(string $module, array $data): array
+    {
+        return match ($module) {
+            self::MODULE_PROJECTS => [
+                'title' => $this->textOrDash($this->str($data['name'] ?? '')),
+                'lines' => [
+                    ['label' => 'Código', 'value' => $this->textOrDash($this->str($data['code'] ?? ''))],
+                    ['label' => 'Estado', 'value' => Project::statuses()[$this->str($data['status'] ?? '')] ?? $this->textOrDash($this->str($data['status'] ?? ''))],
+                    ['label' => 'Inicio', 'value' => $this->textOrDash($this->str($data['start_date'] ?? ''))],
+                    ['label' => 'Fin', 'value' => $this->textOrDash($this->str($data['end_date'] ?? ''))],
+                    ['label' => 'Descripción', 'value' => $this->limitText($this->str($data['description'] ?? ''), 240)],
+                ],
+            ],
+            self::MODULE_TASKS => [
+                'title' => $this->textOrDash($this->str($data['title'] ?? '')),
+                'lines' => [
+                    ['label' => 'Código', 'value' => $this->str($data['code'] ?? '') !== '' ? $this->str($data['code'] ?? '') : 'Se generará automáticamente'],
+                    ['label' => 'Prioridad', 'value' => Task::priorities()[$this->str($data['priority'] ?? '')] ?? $this->textOrDash($this->str($data['priority'] ?? ''))],
+                    ['label' => 'Estado', 'value' => Task::statuses()[$this->str($data['status'] ?? '')] ?? $this->textOrDash($this->str($data['status'] ?? ''))],
+                    ['label' => 'Fecha límite', 'value' => $this->textOrDash($this->str($data['dueDate'] ?? ''))],
+                    ['label' => 'Descripción', 'value' => $this->limitText($this->str($data['description'] ?? ''), 240)],
+                ],
+            ],
+            self::MODULE_DAILY_LOGS => $this->previewDailyLog($data),
+            self::MODULE_MEETING_MINUTES => [
+                'title' => $this->textOrDash($this->str($data['title'] ?? '')),
+                'lines' => [
+                    ['label' => 'Fecha', 'value' => $this->textOrDash($this->str($data['meetingDate'] ?? ''))],
+                    ['label' => 'Hora', 'value' => trim(($this->str($data['startTime'] ?? '') ?: '—').($this->str($data['endTime'] ?? '') !== '' ? ' - '.$this->str($data['endTime'] ?? '') : ''))],
+                    ['label' => 'Asistentes', 'value' => $this->limitText(implode(', ', array_filter(array_map(fn (array $row): string => $this->str($row['name'] ?? ''), (array) ($data['attendees'] ?? [])))), 200)],
+                    ['label' => 'Compromisos', 'value' => (string) count((array) ($data['actionItems'] ?? []))],
+                    ['label' => 'Agenda', 'value' => $this->limitText($this->str($data['agenda'] ?? ''), 220)],
+                    ['label' => 'Acuerdos', 'value' => $this->limitText($this->str($data['agreements'] ?? ''), 220)],
+                ],
+            ],
+            self::MODULE_DELIVERY_ACTS => [
+                'title' => $this->textOrDash($this->str($data['title'] ?? '')),
+                'lines' => [
+                    ['label' => 'Fecha', 'value' => $this->textOrDash($this->str($data['deliveryDate'] ?? ''))],
+                    ['label' => 'Versión / hito', 'value' => $this->textOrDash($this->str($data['versionOrMilestone'] ?? ''))],
+                    ['label' => 'Estado', 'value' => DeliveryAct::statuses()[$this->str($data['status'] ?? '')] ?? $this->textOrDash($this->str($data['status'] ?? ''))],
+                    ['label' => 'Entregables', 'value' => $this->limitText(implode(', ', array_filter(array_map(fn (array $row): string => $this->str($row['name'] ?? ''), (array) ($data['deliverables'] ?? [])))), 240)],
+                    ['label' => 'Criterios de aceptación', 'value' => $this->limitText($this->str($data['acceptanceCriteria'] ?? ''), 240)],
+                ],
+            ],
+            self::MODULE_REQUIREMENTS_SPECS => [
+                'title' => $this->textOrDash($this->str($data['title'] ?? '')),
+                'lines' => [
+                    ['label' => 'Versión', 'value' => $this->textOrDash($this->str($data['version'] ?? ''))],
+                    ['label' => 'Plataforma', 'value' => $this->textOrDash($this->str($data['targetPlatform'] ?? ''))],
+                    ['label' => 'Requisitos funcionales', 'value' => (string) count((array) ($data['functionalRequirements'] ?? []))],
+                    ['label' => 'Requisitos no funcionales', 'value' => (string) count((array) ($data['nonFunctionalRequirements'] ?? []))],
+                    ['label' => 'Reglas de negocio', 'value' => (string) count((array) ($data['businessRules'] ?? []))],
+                    ['label' => 'Módulos de alcance', 'value' => (string) count((array) ($data['scopeModules'] ?? []))],
+                    ['label' => 'Roles', 'value' => (string) count((array) ($data['userRoles'] ?? []))],
+                    ['label' => 'Propósito', 'value' => $this->limitText($this->str($data['systemPurpose'] ?? ''), 220)],
+                ],
+            ],
+            self::MODULE_IMPROVEMENTS => [
+                'title' => $this->textOrDash($this->str($data['title'] ?? '')),
+                'lines' => [
+                    ['label' => 'Prioridad', 'value' => ImprovementSuggestion::priorities()[$this->str($data['priority'] ?? '')] ?? $this->textOrDash($this->str($data['priority'] ?? ''))],
+                    ['label' => 'Descripción', 'value' => $this->limitText($this->str($data['description'] ?? ''), 260)],
+                    ['label' => 'Beneficio esperado', 'value' => $this->limitText($this->str($data['expectedBenefit'] ?? ''), 220)],
+                ],
+            ],
+            default => ['title' => 'Vista previa', 'lines' => []],
+        };
+    }
+
+    /**
+     * System prompt used by the global floating assistant (multi-module JSON wrapper).
+     */
+    public function chatSystemPrompt(?Project $project = null): string
+    {
+        $schemas = '';
+
+        foreach (self::MODULES as $key => $meta) {
+            $schemas .= '### '.$key.' — '.$meta['label']."\n".$this->schemaFor($key)."\n\n";
+        }
+
+        $today = Carbon::today()->toDateString();
+        $projectContext = $this->projectContextLine($project);
+
+        return <<<PROMPT
+Eres un asistente experto del sistema interno de gestión y seguimiento de proyectos. Tu tarea principal es interpretar la solicitud del usuario y proponer los datos completos para crear UN registro en uno de los módulos del sistema.
+
+Fecha actual: {$today}.
+{$projectContext}
+
+Responde SIEMPRE con un único objeto JSON válido, sin texto adicional fuera del JSON y sin bloques markdown, con esta estructura exacta:
+{
+  "reply": "Mensaje breve y claro en español para el usuario",
+  "module": "projects|tasks|daily_logs|meeting_minutes|delivery_acts|requirements_specs|improvements|null",
+  "summary": "Resumen corto de lo que se propone guardar",
+  "data": { ...objeto con el esquema del módulo elegido... }
+}
+
+Reglas obligatorias:
+- Si la solicitud permite crear un registro, elige el módulo más adecuado y devuelve "data" con el esquema exacto de ese módulo.
+- Si falta información esencial o la solicitud no corresponde a crear un registro, usa "module": null, "data": null y explica brevemente en "reply" qué información falta o cómo puedes ayudar.
+- No inventes IDs de proyectos, tareas ni usuarios. El sistema asigna automáticamente el proyecto seleccionado, los códigos y los campos internos.
+- Usa valores en español para los textos. Las fechas deben ir en formato YYYY-MM-DD y las horas en HH:MM (24 horas).
+- Respeta los valores permitidos de cada campo (estados, prioridades, colores).
+- Si el usuario adjunta contexto de archivos, básate en ese contenido para completar los datos.
+- Para requirements_specs genera un documento ERS completo y coherente: incluye todos los campos, al menos 5 requisitos funcionales, 3 requisitos no funcionales, 3 reglas de negocio, roles, módulos de alcance y estados del ciclo de vida.
+- Para daily_logs, si no es día no laborado, incluye al menos un bloque de actividad con horas válidas y minutos coherentes.
+- No añadas comentarios, explicaciones ni texto antes o después del JSON.
+
+Esquemas de "data" según el módulo:
+{$schemas}
+PROMPT;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function unwrapModuleData(array $payload): array
+    {
+        if (isset($payload['data']) && is_array($payload['data']) && $this->isAssociative($payload['data'])) {
+            return $payload['data'];
+        }
+
+        if (isset($payload['result']) && is_array($payload['result']) && $this->isAssociative($payload['result'])) {
+            return $payload['result'];
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function isAssociative(array $payload): bool
+    {
+        if ($payload === []) {
+            return true;
+        }
+
+        return array_keys($payload) !== range(0, count($payload) - 1);
+    }
+
+    private function moduleSystemPrompt(string $module, ?Project $project): string
+    {
+        $meta = $this->moduleMeta($module);
+        $schema = $this->schemaFor($module);
+        $today = Carbon::today()->toDateString();
+        $projectContext = $this->projectContextLine($project);
+
+        return <<<PROMPT
+Eres un asistente experto del sistema interno de gestión y seguimiento de proyectos. Debes generar los datos para crear un registro del módulo "{$meta['label']}" ({$module}).
+
+Fecha actual: {$today}.
+{$projectContext}
+
+Devuelve ÚNICAMENTE un objeto JSON válido con el esquema exacto que se muestra abajo. No uses bloques markdown, no agregues texto antes ni después, no incluyas campos extra.
+
+Esquema JSON exacto:
+{$schema}
+
+Reglas:
+- Usa valores en español para los textos.
+- Las fechas deben estar en formato YYYY-MM-DD y las horas en HH:MM (24 horas).
+- Respeta los valores permitidos de estados, prioridades y colores.
+- No inventes project_id, task_id, user_id ni códigos internos; el sistema los asigna o los completa.
+- Si recibes contexto de archivos adjuntos, úsalo como fuente principal de información.
+- Los campos marcados como opcionales pueden ser null o una cadena vacía si no aplica.
+- Para requirements_specs genera un ERS completo y coherente: todos los campos, al menos 5 requisitos funcionales, 3 requisitos no funcionales, 3 reglas de negocio, roles, módulos de alcance y estados del ciclo de vida.
+- Para daily_logs, si no es día no laborado, incluye al menos un bloque de actividad con horas válidas y minutos coherentes.
+PROMPT;
+    }
+
+    private function projectContextLine(?Project $project): string
+    {
+        if ($project === null) {
+            return 'No hay un proyecto seleccionado; no incluyas project_id en el JSON.';
+        }
+
+        $description = trim((string) ($project->description ?? ''));
+        $descriptionLine = $description !== '' ? ' Descripción: '.Str::limit($description, 300) : '';
+
+        return "Proyecto asociado: {$project->code} — {$project->name}.{$descriptionLine}";
+    }
+
+    private function schemaFor(string $module): string
+    {
+        return match ($module) {
+            self::MODULE_PROJECTS => <<<'JSON'
+{
+  "code": "PRY-001",
+  "name": "Nombre del proyecto",
+  "description": "Descripción del alcance del proyecto o null",
+  "status": "active",
+  "start_date": "2026-12-16",
+  "end_date": "2027-03-31",
+  "color": "#2563eb"
+}
+Valores permitidos: status = active | paused | completed. color = #2563eb | #0891b2 | #059669 | #d97706 | #dc2626 | #db2777 | #7c3aed | #475569.
+JSON,
+            self::MODULE_TASKS => <<<'JSON'
+{
+  "code": "",
+  "title": "Título breve de la tarea",
+  "description": "Descripción detallada de la tarea o null",
+  "priority": "medium",
+  "status": "pending",
+  "due_date": "2026-12-20"
+}
+Valores permitidos: priority = low | medium | high. status = pending | in_progress | review | done. Deja "code" como cadena vacía para que el sistema lo genere.
+JSON,
+            self::MODULE_DAILY_LOGS => <<<'JSON'
+{
+  "date": "2026-12-16",
+  "is_non_working_day": false,
+  "non_working_reason": null,
+  "yesterday_summary": "Resumen de las actividades de ayer o null",
+  "today_plan": "Plan de trabajo para hoy o null",
+  "impediments": "Impedimentos o null",
+  "items": [
+    {
+      "start_time": "08:00",
+      "end_time": "09:30",
+      "minutes": 90,
+      "activity": "Descripción de la actividad realizada"
+    }
+  ]
+}
+Los minutos deben ser coherentes con la hora de inicio y fin. Si is_non_working_day es true, items puede ser un arreglo vacío.
+JSON,
+            self::MODULE_MEETING_MINUTES => <<<'JSON'
+{
+  "title": "Título de la reunión",
+  "meeting_date": "2026-12-16",
+  "start_time": "09:00",
+  "end_time": "10:00",
+  "location_or_link": "Sala de juntas o enlace virtual",
+  "attendees": [
+    {"name": "Nombre del asistente", "role": "Rol o área"}
+  ],
+  "agenda": "Temas tratados en la reunión",
+  "notes": "Notas y desarrollo de la reunión",
+  "agreements": "Acuerdos alcanzados",
+  "action_items": [
+    {
+      "description": "Compromiso acordado",
+      "responsible": "Responsable",
+      "due_date": "2026-12-20"
+    }
+  ]
+}
+JSON,
+            self::MODULE_DELIVERY_ACTS => <<<'JSON'
+{
+  "title": "Título del acta de entrega",
+  "delivery_date": "2026-12-16",
+  "version_or_milestone": "V.1.0",
+  "status": "delivered",
+  "delivered_by": "Nombre de quien entrega",
+  "received_by": "Nombre de quien recibe",
+  "summary": "Resumen de la entrega",
+  "deliverables": [
+    {"name": "Nombre del entregable", "type": "Tipo o categoría", "notes": "Observaciones"}
+  ],
+  "acceptance_criteria": "Criterios de aceptación de la entrega",
+  "observations": "Observaciones generales"
+}
+Valores permitidos: status = draft | delivered | accepted.
+JSON,
+            self::MODULE_REQUIREMENTS_SPECS => <<<'JSON'
+{
+  "title": "Especificación de Requisitos de Software",
+  "subtitle": "Subtítulo del documento",
+  "version": "V.1.0",
+  "issue_date": "2026-12-16",
+  "organization": "Nombre de la organización",
+  "responsible_area": "Área responsable",
+  "source_document_label": "Documento fuente o null",
+  "project_team": "Equipo del proyecto",
+  "author_name": "Autor del documento",
+  "target_platform": "Plataforma objetivo",
+  "introduction_background": "Antecedentes e introducción",
+  "system_purpose": "Propósito del sistema",
+  "specific_objectives": ["Objetivo específico 1", "Objetivo específico 2"],
+  "scope_summary": "Resumen del alcance",
+  "scope_modules": [
+    {"module": "Nombre del módulo", "scope_description": "Descripción del alcance"}
+  ],
+  "exclusions": ["Exclusión 1"],
+  "architecture_description": "Descripción de la arquitectura",
+  "lifecycle_states": [
+    {"state": "Estado", "responsible": "Responsable", "description": "Descripción del estado"}
+  ],
+  "general_functions": ["Función general 1"],
+  "user_roles": [
+    {"role_name": "Rol", "scope_route": "Ruta o alcance", "responsibilities": "Responsabilidades"}
+  ],
+  "functional_requirements": [
+    {"code": "RF-01", "name": "Nombre", "description": "Descripción", "priority": "Alta"}
+  ],
+  "non_functional_requirements": [
+    {"code": "RNF-01", "name": "Nombre", "description": "Descripción", "priority": "Media"}
+  ],
+  "business_rules": [
+    {"code": "RN-01", "name": "Nombre", "definition": "Definición de la regla"}
+  ],
+  "technical_annex_entities": [
+    {"entity": "Entidad", "attributes": "Atributos", "function": "Función"}
+  ]
+}
+Valores permitidos para priority: Alta | Media | Baja. Incluye al menos 5 functional_requirements, 3 non_functional_requirements, 3 business_rules, user_roles, scope_modules y lifecycle_states.
+JSON,
+            self::MODULE_IMPROVEMENTS => <<<'JSON'
+{
+  "title": "Título de la propuesta de mejora",
+  "priority": "medium",
+  "description": "Descripción del problema actual y la propuesta de mejora",
+  "expected_benefit": "Beneficio esperado de la mejora",
+  "admin_notes": null
+}
+Valores permitidos: priority = low | medium | high.
+JSON,
+            default => '{}',
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    private function normalizeProjects(array $raw): array
+    {
+        $code = $this->normalizeProjectCode($this->str($raw['code'] ?? ''));
+        $status = strtolower($this->str($raw['status'] ?? Project::STATUS_ACTIVE));
+
+        $status = match ($status) {
+            'activo', 'active' => Project::STATUS_ACTIVE,
+            'pausado', 'paused' => Project::STATUS_PAUSED,
+            'completado', 'completed', 'finalizado' => Project::STATUS_COMPLETED,
+            default => Project::STATUS_ACTIVE,
+        };
+
+        $color = strtolower($this->str($raw['color'] ?? ''));
+        $allowedColors = array_map('strtolower', array_keys(Project::colors()));
+
+        if (! in_array($color, $allowedColors, true)) {
+            $color = Project::DEFAULT_COLOR;
+        }
+
+        $data = [
+            'code' => $code,
+            'name' => $this->str($raw['name'] ?? ''),
+            'description' => $this->str($raw['description'] ?? ''),
+            'status' => $status,
+            'start_date' => $this->dateVal($raw['start_date'] ?? $raw['startDate'] ?? null),
+            'end_date' => $this->dateVal($raw['end_date'] ?? $raw['endDate'] ?? null),
+            'color' => $color,
+        ];
+
+        $this->validateOrFail($data, [
+            'code' => ['required', 'string', 'max:15', Rule::unique('projects', 'code')],
+            'name' => ['required', 'string', 'max:150'],
+            'description' => ['nullable', 'string', 'max:2000'],
+            'status' => ['required', 'string', Rule::in(array_keys(Project::statuses()))],
+            'start_date' => ['nullable', 'date_format:Y-m-d'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            'color' => ['nullable', 'string', Rule::in(array_keys(Project::colors()))],
+        ], [
+            'code.required' => 'El código del proyecto es obligatorio.',
+            'code.max' => 'El código del proyecto no puede superar los 15 caracteres.',
+            'code.unique' => 'Ya existe un proyecto con ese código.',
+            'name.required' => 'El nombre del proyecto es obligatorio.',
+            'name.max' => 'El nombre del proyecto no puede superar los 150 caracteres.',
+            'description.max' => 'La descripción no puede superar los 2000 caracteres.',
+            'status.required' => 'El estado del proyecto es obligatorio.',
+            'status.in' => 'El estado del proyecto no es válido.',
+            'start_date.date_format' => 'La fecha de inicio no tiene un formato válido.',
+            'end_date.date_format' => 'La fecha fin no tiene un formato válido.',
+            'end_date.after_or_equal' => 'La fecha fin debe ser igual o posterior a la fecha de inicio.',
+            'color.in' => 'El color del proyecto no es válido.',
+        ]);
+
+        return [
+            'code' => $data['code'],
+            'name' => $data['name'],
+            'description' => $data['description'],
+            'status' => $data['status'],
+            'start_date' => $data['start_date'],
+            'end_date' => $data['end_date'],
+            'color' => $data['color'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    private function normalizeTasks(array $raw, ?int $projectId): array
+    {
+        $priority = $this->normalizeLowMediumHigh($this->str($raw['priority'] ?? ''), Task::PRIORITY_MEDIUM);
+        $statusRaw = strtolower($this->str($raw['status'] ?? Task::STATUS_PENDING));
+
+        $status = match ($statusRaw) {
+            'pendiente', 'pending' => Task::STATUS_PENDING,
+            'en progreso', 'en_progreso', 'in_progress', 'in-progress', 'progress' => Task::STATUS_IN_PROGRESS,
+            'en revisión', 'en_revision', 'revisión', 'revision', 'review' => Task::STATUS_REVIEW,
+            'completada', 'completado', 'done', 'completed' => Task::STATUS_DONE,
+            default => Task::STATUS_PENDING,
+        };
+
+        $code = $this->resolveTaskCode($this->str($raw['code'] ?? ''), $projectId);
+
+        $data = [
+            'code' => $code,
+            'title' => $this->str($raw['title'] ?? ''),
+            'description' => $this->str($raw['description'] ?? ''),
+            'priority' => $priority,
+            'status' => $status,
+            'dueDate' => $this->dateVal($raw['due_date'] ?? $raw['dueDate'] ?? null),
+        ];
+
+        $rules = [
+            'code' => [
+                'nullable',
+                'string',
+                'max:25',
+                Rule::unique('tasks', 'code')->whereNull('deleted_at'),
+            ],
+            'title' => ['required', 'string', 'max:180'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'priority' => ['required', 'string', Rule::in(array_keys(Task::priorities()))],
+            'status' => ['required', 'string', Rule::in(array_keys(Task::statuses()))],
+            'dueDate' => ['nullable', 'date_format:Y-m-d'],
+        ];
+
+        $this->validateOrFail($data, $rules, [
+            'code.max' => 'El código de la tarea no puede superar los 25 caracteres.',
+            'code.unique' => 'Ya existe una tarea con ese código.',
+            'title.required' => 'El título de la tarea es obligatorio.',
+            'title.max' => 'El título de la tarea no puede superar los 180 caracteres.',
+            'description.max' => 'La descripción de la tarea no puede superar los 5000 caracteres.',
+            'priority.in' => 'La prioridad de la tarea no es válida.',
+            'status.in' => 'El estado de la tarea no es válido.',
+            'dueDate.date_format' => 'La fecha límite no tiene un formato válido.',
+        ]);
+
+        return [
+            'code' => $data['code'] ?? '',
+            'title' => $data['title'],
+            'description' => $data['description'],
+            'priority' => $data['priority'],
+            'status' => $data['status'],
+            'dueDate' => $data['dueDate'] ?? '',
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    private function normalizeDailyLogs(array $raw, ?int $projectId): array
+    {
+        $date = $this->dateVal($raw['date'] ?? $raw['formDate'] ?? $raw['form_date'] ?? null) ?? Carbon::today()->toDateString();
+        $isNonWorkingDay = $this->boolVal($raw['is_non_working_day'] ?? $raw['isNonWorkingDay'] ?? false);
+        $itemsRaw = $raw['items'] ?? [];
+        $items = [];
+
+        if (! $isNonWorkingDay && is_array($itemsRaw)) {
+            foreach ($itemsRaw as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $activity = $this->str($row['activity'] ?? '');
+
+                if ($activity === '' && $this->str($row['start_time'] ?? '') === '' && $this->str($row['end_time'] ?? '') === '' && ! is_numeric($row['minutes'] ?? null)) {
+                    continue;
+                }
+
+                $start = $this->timeVal($row['start_time'] ?? $row['startTime'] ?? null);
+                $end = $this->timeVal($row['end_time'] ?? $row['endTime'] ?? null);
+                $computed = DailyLogItem::calculateMinutes($start, $end);
+                $minutes = $computed ?? max(0, min(1440, (int) ($row['minutes'] ?? 0)));
+
+                $items[] = [
+                    'project_id' => $projectId !== null ? (string) $projectId : null,
+                    'task_id' => null,
+                    'start_time' => $start,
+                    'end_time' => $end,
+                    'minutes' => $minutes,
+                    'activity' => $activity,
+                    'manual_minutes' => $computed === null,
+                ];
+            }
+        }
+
+        $data = [
+            'formDate' => $date,
+            'isNonWorkingDay' => $isNonWorkingDay,
+            'nonWorkingReason' => $this->str($raw['non_working_reason'] ?? $raw['nonWorkingReason'] ?? ''),
+            'yesterdaySummary' => $this->str($raw['yesterday_summary'] ?? $raw['yesterdaySummary'] ?? ''),
+            'todayPlan' => $this->str($raw['today_plan'] ?? $raw['todayPlan'] ?? ''),
+            'impediments' => $this->str($raw['impediments'] ?? ''),
+            'items' => $items,
+        ];
+
+        $rules = [
+            'formDate' => ['required', 'date_format:Y-m-d'],
+            'nonWorkingReason' => ['nullable', 'string', 'max:180'],
+            'yesterdaySummary' => ['nullable', 'string', 'max:5000'],
+            'todayPlan' => ['nullable', 'string', 'max:5000'],
+            'impediments' => ['nullable', 'string', 'max:5000'],
+        ];
+
+        $messages = [
+            'formDate.required' => 'La fecha del registro diario es obligatoria.',
+            'formDate.date_format' => 'La fecha del registro diario no tiene un formato válido.',
+            'nonWorkingReason.max' => 'El motivo del día no laborado no puede superar los 180 caracteres.',
+            'yesterdaySummary.max' => 'El resumen de ayer no puede superar los 5000 caracteres.',
+            'todayPlan.max' => 'El plan de hoy no puede superar los 5000 caracteres.',
+            'impediments.max' => 'Los impedimentos no pueden superar los 5000 caracteres.',
+            'items.required' => 'La IA no generó bloques de actividad para el registro diario.',
+            'items.min' => 'La IA no generó bloques de actividad para el registro diario.',
+            'items.*.activity.required' => 'Cada bloque de actividad debe tener una descripción.',
+            'items.*.activity.max' => 'La actividad no puede superar los 1000 caracteres.',
+            'items.*.minutes.required' => 'Cada bloque de actividad debe tener minutos.',
+            'items.*.minutes.integer' => 'Los minutos del bloque deben ser un número entero.',
+            'items.*.minutes.max' => 'Los minutos de un bloque no pueden superar 1440.',
+            'items.*.start_time.date_format' => 'La hora de inicio del bloque no tiene un formato válido.',
+            'items.*.end_time.date_format' => 'La hora fin del bloque no tiene un formato válido.',
+        ];
+
+        if (! $isNonWorkingDay) {
+            $rules['items'] = ['required', 'array', 'min:1'];
+            $rules['items.*.activity'] = ['required', 'string', 'max:1000'];
+            $rules['items.*.minutes'] = ['required', 'integer', 'min:0', 'max:1440'];
+            $rules['items.*.start_time'] = ['nullable', 'date_format:H:i'];
+            $rules['items.*.end_time'] = ['nullable', 'date_format:H:i'];
+            $rules['items.*.project_id'] = ['nullable', 'integer', Rule::exists('projects', 'id')->whereNull('deleted_at')];
+        }
+
+        $this->validateOrFail($data, $rules, $messages);
+
+        if (! $isNonWorkingDay) {
+            foreach ($items as $item) {
+                if (
+                    filled($item['start_time'] ?? null)
+                    && filled($item['end_time'] ?? null)
+                    && (string) $item['end_time'] < (string) $item['start_time']
+                ) {
+                    throw new AiException('La IA generó un bloque de actividad con la hora fin anterior a la hora de inicio.');
+                }
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    private function normalizeMeetingMinutes(array $raw): array
+    {
+        $attendees = [];
+
+        if (is_array($raw['attendees'] ?? null)) {
+            foreach ($raw['attendees'] as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $name = $this->str($row['name'] ?? '');
+                $role = $this->str($row['role'] ?? '');
+
+                if ($name === '' && $role === '') {
+                    continue;
+                }
+
+                $attendees[] = ['name' => $name, 'role' => $role];
+            }
+        }
+
+        $actionItems = [];
+
+        if (is_array($raw['action_items'] ?? $raw['actionItems'] ?? null)) {
+            foreach (($raw['action_items'] ?? $raw['actionItems']) as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $description = $this->str($row['description'] ?? '');
+                $responsible = $this->str($row['responsible'] ?? '');
+                $dueDate = $this->dateVal($row['due_date'] ?? $row['dueDate'] ?? null);
+
+                if ($description === '' && $responsible === '' && $dueDate === null) {
+                    continue;
+                }
+
+                $actionItems[] = [
+                    'description' => $description,
+                    'responsible' => $responsible,
+                    'due_date' => $dueDate,
+                    'converted_task_id' => null,
+                ];
+            }
+        }
+
+        $data = [
+            'title' => $this->str($raw['title'] ?? ''),
+            'meetingDate' => $this->dateVal($raw['meeting_date'] ?? $raw['meetingDate'] ?? null) ?? Carbon::today()->toDateString(),
+            'startTime' => $this->timeVal($raw['start_time'] ?? $raw['startTime'] ?? null),
+            'endTime' => $this->timeVal($raw['end_time'] ?? $raw['endTime'] ?? null),
+            'locationOrLink' => $this->str($raw['location_or_link'] ?? $raw['locationOrLink'] ?? ''),
+            'attendees' => $attendees,
+            'agenda' => $this->str($raw['agenda'] ?? ''),
+            'notes' => $this->str($raw['notes'] ?? ''),
+            'agreements' => $this->str($raw['agreements'] ?? ''),
+            'actionItems' => $actionItems,
+        ];
+
+        $rules = [
+            'title' => ['required', 'string', 'max:180'],
+            'meetingDate' => ['required', 'date_format:Y-m-d'],
+            'startTime' => ['nullable', 'date_format:H:i'],
+            'endTime' => ['nullable', 'date_format:H:i'],
+            'locationOrLink' => ['nullable', 'string', 'max:180'],
+            'attendees' => ['array'],
+            'attendees.*.name' => ['required', 'string', 'max:120'],
+            'attendees.*.role' => ['nullable', 'string', 'max:120'],
+            'actionItems' => ['array'],
+            'actionItems.*.description' => ['required', 'string', 'max:500'],
+            'actionItems.*.responsible' => ['nullable', 'string', 'max:120'],
+            'actionItems.*.due_date' => ['nullable', 'date_format:Y-m-d'],
+            'agenda' => ['nullable', 'string', 'max:10000'],
+            'notes' => ['nullable', 'string', 'max:20000'],
+            'agreements' => ['nullable', 'string', 'max:20000'],
+        ];
+
+        $this->validateOrFail($data, $rules, [
+            'title.required' => 'El título del acta de reunión es obligatorio.',
+            'title.max' => 'El título del acta no puede superar los 180 caracteres.',
+            'meetingDate.required' => 'La fecha de la reunión es obligatoria.',
+            'meetingDate.date_format' => 'La fecha de la reunión no tiene un formato válido.',
+            'startTime.date_format' => 'La hora de inicio no tiene un formato válido.',
+            'endTime.date_format' => 'La hora fin no tiene un formato válido.',
+            'locationOrLink.max' => 'El lugar o enlace no puede superar los 180 caracteres.',
+            'attendees.*.name.required' => 'Cada asistente debe tener un nombre.',
+            'attendees.*.name.max' => 'El nombre del asistente no puede superar los 120 caracteres.',
+            'attendees.*.role.max' => 'El rol del asistente no puede superar los 120 caracteres.',
+            'actionItems.*.description.required' => 'Cada compromiso debe tener una descripción.',
+            'actionItems.*.description.max' => 'La descripción del compromiso no puede superar los 500 caracteres.',
+            'actionItems.*.responsible.max' => 'El responsable no puede superar los 120 caracteres.',
+            'actionItems.*.due_date.date_format' => 'La fecha límite de un compromiso no tiene un formato válido.',
+            'agenda.max' => 'La agenda no puede superar los 10000 caracteres.',
+            'notes.max' => 'Las notas no pueden superar los 20000 caracteres.',
+            'agreements.max' => 'Los acuerdos no pueden superar los 20000 caracteres.',
+        ]);
+
+        if ($data['startTime'] !== null && $data['endTime'] !== null && $data['endTime'] < $data['startTime']) {
+            throw new AiException('La IA generó una hora fin anterior a la hora de inicio de la reunión.');
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    private function normalizeDeliveryActs(array $raw): array
+    {
+        $statusRaw = strtolower($this->str($raw['status'] ?? DeliveryAct::STATUS_DRAFT));
+
+        $status = match ($statusRaw) {
+            'borrador', 'draft' => DeliveryAct::STATUS_DRAFT,
+            'entregada', 'entregado', 'delivered' => DeliveryAct::STATUS_DELIVERED,
+            'aceptada', 'aceptado', 'accepted' => DeliveryAct::STATUS_ACCEPTED,
+            default => DeliveryAct::STATUS_DRAFT,
+        };
+
+        $deliverables = [];
+
+        if (is_array($raw['deliverables'] ?? null)) {
+            foreach ($raw['deliverables'] as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $name = $this->str($row['name'] ?? '');
+                $type = $this->str($row['type'] ?? '');
+                $notes = $this->str($row['notes'] ?? '');
+
+                if ($name === '' && $type === '' && $notes === '') {
+                    continue;
+                }
+
+                $deliverables[] = ['name' => $name, 'type' => $type, 'notes' => $notes];
+            }
+        }
+
+        $deliveredBy = $this->str($raw['delivered_by'] ?? $raw['deliveredBy'] ?? '');
+        $receivedBy = $this->str($raw['received_by'] ?? $raw['receivedBy'] ?? '');
+        $version = $this->str($raw['version_or_milestone'] ?? $raw['versionOrMilestone'] ?? '');
+
+        $data = [
+            'title' => $this->str($raw['title'] ?? ''),
+            'deliveryDate' => $this->dateVal($raw['delivery_date'] ?? $raw['deliveryDate'] ?? null) ?? Carbon::today()->toDateString(),
+            'versionOrMilestone' => $version !== '' ? $version : null,
+            'status' => $status,
+            'deliveredBy' => $deliveredBy !== '' ? $deliveredBy : null,
+            'receivedBy' => $receivedBy !== '' ? $receivedBy : null,
+            'summary' => $this->str($raw['summary'] ?? ''),
+            'deliverables' => $deliverables,
+            'acceptanceCriteria' => $this->str($raw['acceptance_criteria'] ?? $raw['acceptanceCriteria'] ?? ''),
+            'observations' => $this->str($raw['observations'] ?? ''),
+        ];
+
+        $this->validateOrFail($data, [
+            'title' => ['required', 'string', 'max:180'],
+            'deliveryDate' => ['required', 'date_format:Y-m-d'],
+            'versionOrMilestone' => ['nullable', 'string', 'max:80'],
+            'status' => ['required', 'string', Rule::in(array_keys(DeliveryAct::statuses()))],
+            'deliveredBy' => ['nullable', 'string', 'max:150'],
+            'receivedBy' => ['nullable', 'string', 'max:150'],
+            'summary' => ['nullable', 'string', 'max:10000'],
+            'deliverables' => ['array'],
+            'deliverables.*.name' => ['required', 'string', 'max:150'],
+            'deliverables.*.type' => ['nullable', 'string', 'max:100'],
+            'deliverables.*.notes' => ['nullable', 'string', 'max:500'],
+            'acceptanceCriteria' => ['nullable', 'string', 'max:20000'],
+            'observations' => ['nullable', 'string', 'max:20000'],
+        ], [
+            'title.required' => 'El título del acta de entrega es obligatorio.',
+            'title.max' => 'El título del acta de entrega no puede superar los 180 caracteres.',
+            'deliveryDate.required' => 'La fecha de entrega es obligatoria.',
+            'deliveryDate.date_format' => 'La fecha de entrega no tiene un formato válido.',
+            'versionOrMilestone.max' => 'La versión o hito no puede superar los 80 caracteres.',
+            'status.in' => 'El estado del acta de entrega no es válido.',
+            'deliveredBy.max' => 'El nombre de quien entrega no puede superar los 150 caracteres.',
+            'receivedBy.max' => 'El nombre de quien recibe no puede superar los 150 caracteres.',
+            'summary.max' => 'El resumen no puede superar los 10000 caracteres.',
+            'deliverables.*.name.required' => 'Cada entregable debe tener un nombre.',
+            'deliverables.*.name.max' => 'El nombre del entregable no puede superar los 150 caracteres.',
+            'deliverables.*.type.max' => 'El tipo del entregable no puede superar los 100 caracteres.',
+            'deliverables.*.notes.max' => 'La observación del entregable no puede superar los 500 caracteres.',
+            'acceptanceCriteria.max' => 'Los criterios de aceptación no pueden superar los 20000 caracteres.',
+            'observations.max' => 'Las observaciones no pueden superar los 20000 caracteres.',
+        ]);
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    private function normalizeRequirementsSpec(array $raw): array
+    {
+        $get = fn (string $snake, string $camel, mixed $default = null): mixed => $raw[$snake] ?? $raw[$camel] ?? $default;
+
+        $version = $this->str($raw['version'] ?? '');
+        $organization = $this->str($raw['organization'] ?? '');
+        $responsibleArea = $this->str($raw['responsible_area'] ?? $raw['responsibleArea'] ?? '');
+
+        $scopeModules = $this->normalizeRows($get('scope_modules', 'scopeModules', []), ['module', 'scope_description'], [
+            'module' => static fn (array $row): string => (string) ($row['module'] ?? $row['name'] ?? ''),
+            'scope_description' => static fn (array $row): string => (string) ($row['scope_description'] ?? $row['description'] ?? $row['scope'] ?? ''),
+        ]);
+
+        $lifecycleStates = $this->normalizeRows($get('lifecycle_states', 'lifecycleStates', []), ['state', 'responsible', 'description'], [
+            'state' => static fn (array $row): string => (string) ($row['state'] ?? $row['name'] ?? ''),
+            'responsible' => static fn (array $row): string => (string) ($row['responsible'] ?? ''),
+            'description' => static fn (array $row): string => (string) ($row['description'] ?? ''),
+        ]);
+
+        $userRoles = $this->normalizeRows($get('user_roles', 'userRoles', []), ['role_name', 'scope_route', 'responsibilities'], [
+            'role_name' => static fn (array $row): string => (string) ($row['role_name'] ?? $row['role'] ?? $row['name'] ?? ''),
+            'scope_route' => static fn (array $row): string => (string) ($row['scope_route'] ?? $row['route'] ?? ''),
+            'responsibilities' => static fn (array $row): string => (string) ($row['responsibilities'] ?? $row['responsibility'] ?? ''),
+        ]);
+
+        $technicalAnnex = $this->normalizeRows($get('technical_annex_entities', 'technicalAnnexEntities', []), ['entity', 'attributes', 'function'], [
+            'entity' => static fn (array $row): string => (string) ($row['entity'] ?? $row['name'] ?? ''),
+            'attributes' => static fn (array $row): string => is_array($row['attributes'] ?? null) ? implode(', ', array_map('strval', $row['attributes'])) : (string) ($row['attributes'] ?? ''),
+            'function' => static fn (array $row): string => (string) ($row['function'] ?? $row['description'] ?? ''),
+        ]);
+
+        $data = [
+            'title' => $this->str($raw['title'] ?? ''),
+            'subtitle' => $this->str($raw['subtitle'] ?? ''),
+            'version' => $version !== '' ? $version : SoftwareRequirementSpec::DEFAULT_VERSION,
+            'issueDate' => $this->dateVal($raw['issue_date'] ?? $raw['issueDate'] ?? null) ?? Carbon::today()->toDateString(),
+            'organization' => $organization !== '' ? $organization : SoftwareRequirementSpec::DEFAULT_ORGANIZATION,
+            'responsibleArea' => $responsibleArea !== '' ? $responsibleArea : SoftwareRequirementSpec::DEFAULT_RESPONSIBLE_AREA,
+            'sourceDocumentLabel' => $this->str($get('source_document_label', 'sourceDocumentLabel', '')),
+            'projectTeam' => $this->str($get('project_team', 'projectTeam', '')),
+            'authorName' => $this->str($get('author_name', 'authorName', '')),
+            'targetPlatform' => $this->str($get('target_platform', 'targetPlatform', '')),
+            'introductionBackground' => $this->str($get('introduction_background', 'introductionBackground', '')),
+            'systemPurpose' => $this->str($get('system_purpose', 'systemPurpose', '')),
+            'specificObjectives' => $this->toValueRows($get('specific_objectives', 'specificObjectives', [])),
+            'scopeSummary' => $this->str($get('scope_summary', 'scopeSummary', '')),
+            'scopeModules' => $scopeModules,
+            'exclusions' => $this->toValueRows($get('exclusions', 'exclusions', [])),
+            'architectureDescription' => $this->str($get('architecture_description', 'architectureDescription', '')),
+            'lifecycleStates' => $lifecycleStates,
+            'generalFunctions' => $this->toValueRows($get('general_functions', 'generalFunctions', [])),
+            'userRoles' => $userRoles,
+            'functionalRequirements' => $this->normalizeRequirementRows($get('functional_requirements', 'functionalRequirements', []), 'RF'),
+            'nonFunctionalRequirements' => $this->normalizeRequirementRows($get('non_functional_requirements', 'nonFunctionalRequirements', []), 'RNF'),
+            'businessRules' => $this->normalizeBusinessRules($get('business_rules', 'businessRules', [])),
+            'technicalAnnexEntities' => $technicalAnnex,
+        ];
+
+        $this->validateOrFail($data, [
+            'title' => ['required', 'string', 'max:200'],
+            'subtitle' => ['nullable', 'string', 'max:220'],
+            'version' => ['required', 'string', 'max:20'],
+            'issueDate' => ['required', 'date_format:Y-m-d'],
+            'organization' => ['required', 'string', 'max:180'],
+            'responsibleArea' => ['required', 'string', 'max:150'],
+            'sourceDocumentLabel' => ['nullable', 'string', 'max:200'],
+            'projectTeam' => ['nullable', 'string', 'max:255'],
+            'authorName' => ['nullable', 'string', 'max:180'],
+            'targetPlatform' => ['nullable', 'string', 'max:255'],
+            'introductionBackground' => ['nullable', 'string', 'max:50000'],
+            'systemPurpose' => ['nullable', 'string', 'max:10000'],
+            'specificObjectives' => ['nullable', 'array'],
+            'specificObjectives.*.value' => ['nullable', 'string', 'max:500'],
+            'scopeSummary' => ['nullable', 'string', 'max:20000'],
+            'scopeModules' => ['nullable', 'array'],
+            'scopeModules.*.module' => ['nullable', 'string', 'max:120'],
+            'scopeModules.*.scope_description' => ['nullable', 'string', 'max:2000'],
+            'exclusions' => ['nullable', 'array'],
+            'exclusions.*.value' => ['nullable', 'string', 'max:500'],
+            'architectureDescription' => ['nullable', 'string', 'max:50000'],
+            'lifecycleStates' => ['nullable', 'array'],
+            'lifecycleStates.*.state' => ['nullable', 'string', 'max:120'],
+            'lifecycleStates.*.responsible' => ['nullable', 'string', 'max:180'],
+            'lifecycleStates.*.description' => ['nullable', 'string', 'max:2000'],
+            'generalFunctions' => ['nullable', 'array'],
+            'generalFunctions.*.value' => ['nullable', 'string', 'max:500'],
+            'userRoles' => ['nullable', 'array'],
+            'userRoles.*.role_name' => ['nullable', 'string', 'max:120'],
+            'userRoles.*.scope_route' => ['nullable', 'string', 'max:180'],
+            'userRoles.*.responsibilities' => ['nullable', 'string', 'max:2000'],
+            'functionalRequirements' => ['required', 'array', 'min:1'],
+            'functionalRequirements.*.code' => ['nullable', 'string', 'max:20'],
+            'functionalRequirements.*.name' => ['nullable', 'string', 'max:180'],
+            'functionalRequirements.*.description' => ['nullable', 'string', 'max:5000'],
+            'functionalRequirements.*.priority' => ['nullable', 'string', Rule::in(array_keys(SoftwareRequirementSpec::priorities()))],
+            'nonFunctionalRequirements' => ['nullable', 'array'],
+            'nonFunctionalRequirements.*.code' => ['nullable', 'string', 'max:20'],
+            'nonFunctionalRequirements.*.name' => ['nullable', 'string', 'max:180'],
+            'nonFunctionalRequirements.*.description' => ['nullable', 'string', 'max:5000'],
+            'nonFunctionalRequirements.*.priority' => ['nullable', 'string', Rule::in(array_keys(SoftwareRequirementSpec::priorities()))],
+            'businessRules' => ['nullable', 'array'],
+            'businessRules.*.code' => ['nullable', 'string', 'max:20'],
+            'businessRules.*.name' => ['nullable', 'string', 'max:180'],
+            'businessRules.*.definition' => ['nullable', 'string', 'max:5000'],
+            'technicalAnnexEntities' => ['nullable', 'array'],
+            'technicalAnnexEntities.*.entity' => ['nullable', 'string', 'max:120'],
+            'technicalAnnexEntities.*.attributes' => ['nullable', 'string', 'max:2000'],
+            'technicalAnnexEntities.*.function' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'title.required' => 'El título del documento ERS es obligatorio.',
+            'title.max' => 'El título del documento ERS no puede superar los 200 caracteres.',
+            'version.required' => 'La versión del documento ERS es obligatoria.',
+            'version.max' => 'La versión del documento ERS no puede superar los 20 caracteres.',
+            'issueDate.required' => 'La fecha de emisión del documento ERS es obligatoria.',
+            'issueDate.date_format' => 'La fecha de emisión no tiene un formato válido.',
+            'organization.max' => 'La organización no puede superar los 180 caracteres.',
+            'responsibleArea.max' => 'El área responsable no puede superar los 150 caracteres.',
+            'functionalRequirements.required' => 'La IA no generó requisitos funcionales para el documento ERS.',
+            'functionalRequirements.min' => 'La IA no generó requisitos funcionales para el documento ERS.',
+            'functionalRequirements.*.priority.in' => 'La prioridad de un requisito funcional no es válida.',
+            'nonFunctionalRequirements.*.priority.in' => 'La prioridad de un requisito no funcional no es válida.',
+        ]);
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    private function normalizeImprovements(array $raw): array
+    {
+        $data = [
+            'title' => $this->str($raw['title'] ?? ''),
+            'priority' => $this->normalizeLowMediumHigh($this->str($raw['priority'] ?? ''), ImprovementSuggestion::PRIORITY_MEDIUM),
+            'description' => $this->str($raw['description'] ?? ''),
+            'expectedBenefit' => $this->str($raw['expected_benefit'] ?? $raw['expectedBenefit'] ?? ''),
+            'adminNotes' => $this->str($raw['admin_notes'] ?? $raw['adminNotes'] ?? ''),
+        ];
+
+        $this->validateOrFail($data, [
+            'title' => ['required', 'string', 'max:180'],
+            'priority' => ['required', 'string', Rule::in(array_keys(ImprovementSuggestion::priorities()))],
+            'description' => ['required', 'string', 'max:10000'],
+            'expectedBenefit' => ['nullable', 'string', 'max:10000'],
+            'adminNotes' => ['nullable', 'string', 'max:20000'],
+        ], [
+            'title.required' => 'El título de la propuesta de mejora es obligatorio.',
+            'title.max' => 'El título de la propuesta no puede superar los 180 caracteres.',
+            'priority.in' => 'La prioridad de la propuesta no es válida.',
+            'description.required' => 'La descripción de la propuesta es obligatoria.',
+            'description.max' => 'La descripción no puede superar los 10000 caracteres.',
+            'expectedBenefit.max' => 'El beneficio esperado no puede superar los 10000 caracteres.',
+            'adminNotes.max' => 'Las notas de revisión no pueden superar los 20000 caracteres.',
+        ]);
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{module: string, label: string, code: ?string, record_url: string, pdf_url: ?string}
+     */
+    private function createProjectRecord(array $data, int $userId): array
+    {
+        $project = Project::query()->create([
+            'code' => $data['code'],
+            'name' => $data['name'],
+            'description' => $data['description'] !== '' ? $data['description'] : null,
+            'status' => $data['status'],
+            'start_date' => $data['start_date'],
+            'end_date' => $data['end_date'],
+            'color' => $data['color'],
+            'created_by' => $userId,
+        ]);
+
+        return [
+            'module' => self::MODULE_PROJECTS,
+            'label' => 'Proyecto «'.$project->name.'» ('.$project->code.')',
+            'code' => (string) $project->code,
+            'record_url' => route('projects.index', ['search' => $project->code]),
+            'pdf_url' => route('project-report.generate', ['project' => $project]),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{module: string, label: string, code: ?string, record_url: string, pdf_url: ?string}
+     */
+    private function createTaskRecord(array $data, Project $project, int $userId): array
+    {
+        $code = trim((string) ($data['code'] ?? ''));
+
+        if ($code === '') {
+            $code = $this->generateTaskCode($project);
+        }
+
+        $this->validateOrFail(
+            ['code' => $code],
+            ['code' => ['required', 'string', 'max:25', Rule::unique('tasks', 'code')->whereNull('deleted_at')]],
+            ['code.unique' => 'Ya existe una tarea con ese código.'],
+        );
+
+        $task = Task::query()->create([
+            'project_id' => $project->id,
+            'code' => $code,
+            'title' => $data['title'],
+            'description' => $data['description'] !== '' ? $data['description'] : null,
+            'priority' => $data['priority'],
+            'status' => $data['status'],
+            'due_date' => $data['dueDate'] !== '' ? $data['dueDate'] : null,
+            'created_by' => $userId,
+        ]);
+
+        return [
+            'module' => self::MODULE_TASKS,
+            'label' => 'Tarea '.$task->code.' — '.$task->title,
+            'code' => (string) $task->code,
+            'record_url' => route('tasks.index', ['search' => $task->code]),
+            'pdf_url' => null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{module: string, label: string, code: ?string, record_url: string, pdf_url: ?string}
+     */
+    private function createDailyLogRecord(array $data, ?Project $project, int $userId): array
+    {
+        $validator = Validator::make(
+            ['formDate' => $data['formDate']],
+            ['formDate' => [Rule::unique('daily_logs', 'date')->where(fn ($query) => $query->where('user_id', $userId))]],
+            ['formDate.unique' => 'Ya existe un registro diario para esa fecha.'],
+        );
+
+        if ($validator->fails()) {
+            throw new AiException((string) $validator->errors()->first());
+        }
+
+        $log = DB::transaction(function () use ($data, $project, $userId): DailyLog {
+            $log = DailyLog::query()->create([
+                'user_id' => $userId,
+                'date' => $data['formDate'],
+                'yesterday_summary' => $data['yesterdaySummary'] !== '' ? $data['yesterdaySummary'] : null,
+                'today_plan' => $data['todayPlan'] !== '' ? $data['todayPlan'] : null,
+                'impediments' => $data['impediments'] !== '' ? $data['impediments'] : null,
+                'is_non_working_day' => $data['isNonWorkingDay'],
+                'non_working_reason' => $data['isNonWorkingDay'] && $data['nonWorkingReason'] !== ''
+                    ? $data['nonWorkingReason']
+                    : null,
+            ]);
+
+            if (! $data['isNonWorkingDay']) {
+                foreach ($data['items'] as $item) {
+                    $projectId = is_numeric($item['project_id'] ?? null)
+                        ? (int) $item['project_id']
+                        : $project?->id;
+
+                    $log->items()->create([
+                        'project_id' => $projectId,
+                        'task_id' => null,
+                        'start_time' => filled($item['start_time'] ?? null) ? (string) $item['start_time'] : null,
+                        'end_time' => filled($item['end_time'] ?? null) ? (string) $item['end_time'] : null,
+                        'minutes' => (int) $item['minutes'],
+                        'activity' => $item['activity'],
+                    ]);
+                }
+            }
+
+            return $log->load('items');
+        });
+
+        $date = $log->date?->toDateString() ?? $data['formDate'];
+
+        return [
+            'module' => self::MODULE_DAILY_LOGS,
+            'label' => 'Registro diario del '.Carbon::parse($date)->format('d/m/Y'),
+            'code' => null,
+            'record_url' => route('daily-logs.index'),
+            'pdf_url' => route('daily-logs-report.generate', ['start_date' => $date, 'end_date' => $date]),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{module: string, label: string, code: ?string, record_url: string, pdf_url: ?string}
+     */
+    private function createMeetingMinuteRecord(array $data, ?Project $project, int $userId): array
+    {
+        $attendees = array_map(
+            static fn (array $row): array => [
+                'name' => (string) $row['name'],
+                'role' => filled($row['role'] ?? null) ? (string) $row['role'] : null,
+            ],
+            $data['attendees'],
+        );
+
+        $actionItems = array_map(
+            static fn (array $row): array => [
+                'description' => (string) $row['description'],
+                'responsible' => filled($row['responsible'] ?? null) ? (string) $row['responsible'] : null,
+                'due_date' => filled($row['due_date'] ?? null) ? (string) $row['due_date'] : null,
+                'converted_task_id' => null,
+            ],
+            $data['actionItems'],
+        );
+
+        $minute = MeetingMinute::query()->create([
+            'code' => MeetingMinute::nextSuggestedCode(),
+            'project_id' => $project?->id,
+            'title' => $data['title'],
+            'meeting_date' => $data['meetingDate'],
+            'start_time' => $data['startTime'],
+            'end_time' => $data['endTime'],
+            'location_or_link' => $data['locationOrLink'] !== '' ? $data['locationOrLink'] : null,
+            'attendees' => $attendees !== [] ? $attendees : null,
+            'agenda' => $data['agenda'] !== '' ? $data['agenda'] : null,
+            'notes' => $data['notes'] !== '' ? $data['notes'] : null,
+            'agreements' => $data['agreements'] !== '' ? $data['agreements'] : null,
+            'action_items' => $actionItems !== [] ? $actionItems : null,
+            'created_by' => $userId,
+        ]);
+
+        return [
+            'module' => self::MODULE_MEETING_MINUTES,
+            'label' => 'Acta de reunión «'.$minute->code.'» — '.$minute->title,
+            'code' => (string) $minute->code,
+            'record_url' => route('meeting-minutes.index', ['search' => $minute->code]),
+            'pdf_url' => route('meeting-minute.generate', ['minute' => $minute]),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{module: string, label: string, code: ?string, record_url: string, pdf_url: ?string}
+     */
+    private function createDeliveryActRecord(array $data, Project $project, int $userId, ?string $userName): array
+    {
+        $deliverables = array_map(
+            static fn (array $row): array => [
+                'name' => (string) $row['name'],
+                'type' => filled($row['type'] ?? null) ? (string) $row['type'] : null,
+                'notes' => filled($row['notes'] ?? null) ? (string) $row['notes'] : null,
+            ],
+            $data['deliverables'],
+        );
+
+        $deliveredBy = $data['deliveredBy'] ?? ($userName !== null && trim($userName) !== '' ? trim($userName) : null);
+
+        $act = DeliveryAct::query()->create([
+            'code' => DeliveryAct::nextSuggestedCode(),
+            'project_id' => $project->id,
+            'title' => $data['title'],
+            'delivery_date' => $data['deliveryDate'],
+            'version_or_milestone' => $data['versionOrMilestone'],
+            'status' => $data['status'],
+            'delivered_by' => $deliveredBy,
+            'received_by' => $data['receivedBy'],
+            'summary' => $data['summary'] !== '' ? $data['summary'] : null,
+            'deliverables' => $deliverables !== [] ? $deliverables : null,
+            'acceptance_criteria' => $data['acceptanceCriteria'] !== '' ? $data['acceptanceCriteria'] : null,
+            'observations' => $data['observations'] !== '' ? $data['observations'] : null,
+            'created_by' => $userId,
+        ]);
+
+        return [
+            'module' => self::MODULE_DELIVERY_ACTS,
+            'label' => 'Acta de entrega «'.$act->code.'» — '.$act->title,
+            'code' => (string) $act->code,
+            'record_url' => route('delivery-acts.index', ['search' => $act->code]),
+            'pdf_url' => route('delivery-act.generate', ['deliveryAct' => $act]),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{module: string, label: string, code: ?string, record_url: string, pdf_url: ?string}
+     */
+    private function createRequirementSpecRecord(array $data, Project $project, int $userId, ?string $userName): array
+    {
+        $authorName = $data['authorName'] !== ''
+            ? $data['authorName']
+            : ($userName !== null && trim($userName) !== '' ? trim($userName) : null);
+
+        $spec = SoftwareRequirementSpec::query()->create([
+            'code' => SoftwareRequirementSpec::nextSuggestedCode(),
+            'project_id' => $project->id,
+            'source_meeting_minute_id' => null,
+            'title' => $data['title'],
+            'subtitle' => $data['subtitle'] !== '' ? $data['subtitle'] : null,
+            'version' => $data['version'],
+            'status' => SoftwareRequirementSpec::STATUS_DRAFT,
+            'issue_date' => $data['issueDate'],
+            'organization' => $data['organization'],
+            'responsible_area' => $data['responsibleArea'],
+            'source_document_label' => $data['sourceDocumentLabel'] !== '' ? $data['sourceDocumentLabel'] : null,
+            'project_team' => $data['projectTeam'] !== '' ? $data['projectTeam'] : null,
+            'author_name' => $authorName,
+            'target_platform' => $data['targetPlatform'] !== '' ? $data['targetPlatform'] : null,
+            'introduction_background' => $data['introductionBackground'] !== '' ? $data['introductionBackground'] : null,
+            'system_purpose' => $data['systemPurpose'] !== '' ? $data['systemPurpose'] : null,
+            'specific_objectives' => $this->stringList($data['specificObjectives']),
+            'scope_summary' => $data['scopeSummary'] !== '' ? $data['scopeSummary'] : null,
+            'scope_modules' => $this->nullableRows($data['scopeModules'], ['module', 'scope_description']),
+            'exclusions' => $this->stringList($data['exclusions']),
+            'architecture_description' => $data['architectureDescription'] !== '' ? $data['architectureDescription'] : null,
+            'lifecycle_states' => $this->nullableRows($data['lifecycleStates'], ['state', 'responsible', 'description']),
+            'general_functions' => $this->stringList($data['generalFunctions']),
+            'user_roles' => $this->nullableRows($data['userRoles'], ['role_name', 'scope_route', 'responsibilities']),
+            'functional_requirements' => $this->nullableRows($data['functionalRequirements'], ['code', 'name', 'description', 'priority']),
+            'non_functional_requirements' => $this->nullableRows($data['nonFunctionalRequirements'], ['code', 'name', 'description', 'priority']),
+            'business_rules' => $this->nullableRows($data['businessRules'], ['code', 'name', 'definition']),
+            'technical_annex_entities' => $this->nullableRows($data['technicalAnnexEntities'], ['entity', 'attributes', 'function']),
+            'created_by' => $userId,
+        ]);
+
+        return [
+            'module' => self::MODULE_REQUIREMENTS_SPECS,
+            'label' => 'ERS '.$spec->code.' '.$spec->version.' — '.$spec->title,
+            'code' => (string) $spec->code,
+            'record_url' => route('requirements-specs.index', ['search' => $spec->code]),
+            'pdf_url' => route('requirement-spec.generate', ['softwareRequirementSpec' => $spec]),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{module: string, label: string, code: ?string, record_url: string, pdf_url: ?string}
+     */
+    private function createImprovementRecord(array $data, Project $project, int $userId): array
+    {
+        $suggestion = ImprovementSuggestion::query()->create([
+            'project_id' => $project->id,
+            'user_id' => $userId,
+            'title' => $data['title'],
+            'description' => $data['description'],
+            'expected_benefit' => $data['expectedBenefit'] !== '' ? $data['expectedBenefit'] : null,
+            'priority' => $data['priority'],
+            'status' => ImprovementSuggestion::STATUS_PENDING,
+            'admin_notes' => $data['adminNotes'] !== '' ? $data['adminNotes'] : null,
+        ]);
+
+        return [
+            'module' => self::MODULE_IMPROVEMENTS,
+            'label' => 'Propuesta de mejora «'.$suggestion->title.'»',
+            'code' => null,
+            'record_url' => route('improvement-suggestions.index', ['search' => $suggestion->title]),
+            'pdf_url' => route('improvements-report.generate', ['search' => $suggestion->title]),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{title: string, lines: array<int, array{label: string, value: string}>}
+     */
+    private function previewDailyLog(array $data): array
+    {
+        $items = is_array($data['items'] ?? null) ? $data['items'] : [];
+        $totalMinutes = (int) array_sum(array_map(static fn (array $item): int => (int) ($item['minutes'] ?? 0), $items));
+        $activityLines = array_map(static function (array $item): string {
+            $start = trim((string) ($item['start_time'] ?? ''));
+            $end = trim((string) ($item['end_time'] ?? ''));
+            $time = $start !== '' && $end !== '' ? $start.' - '.$end : $start;
+            $prefix = $time !== '' ? $time.' · ' : '';
+
+            return $prefix.$item['minutes'].' min · '.$item['activity'];
+        }, $items);
+
+        $isNonWorking = (bool) ($data['isNonWorkingDay'] ?? false);
+
+        return [
+            'title' => 'Registro diario del '.$this->textOrDash($this->str($data['formDate'] ?? '')),
+            'lines' => [
+                ['label' => 'Fecha', 'value' => $this->textOrDash($this->str($data['formDate'] ?? ''))],
+                ['label' => 'Tipo', 'value' => $isNonWorking ? 'Día no laborado'.($this->str($data['nonWorkingReason'] ?? '') !== '' ? ' — '.$this->str($data['nonWorkingReason']) : '') : 'Jornada laboral'],
+                ['label' => 'Actividades', 'value' => $isNonWorking ? 'Sin bloques de actividad' : count($items).' bloque(s) · '.round($totalMinutes / 60, 2).' h'],
+                ['label' => 'Detalle', 'value' => $activityLines !== [] ? $this->limitText(implode("\n", $activityLines), 420) : '—'],
+                ['label' => 'Resumen de ayer', 'value' => $this->limitText($this->str($data['yesterdaySummary'] ?? ''), 220)],
+                ['label' => 'Plan de hoy', 'value' => $this->limitText($this->str($data['todayPlan'] ?? ''), 220)],
+                ['label' => 'Impedimentos', 'value' => $this->limitText($this->str($data['impediments'] ?? ''), 220)],
+            ],
+        ];
+    }
+
+    private function resolveProject(?int $projectId, bool $required): Project
+    {
+        if ($projectId === null) {
+            throw new AiException('Selecciona un proyecto asociado antes de guardar.');
+        }
+
+        $project = Project::query()->find($projectId);
+
+        if ($project === null) {
+            throw new AiException('El proyecto seleccionado no existe o fue eliminado.');
+        }
+
+        return $project;
+    }
+
+    private function normalizeProjectCode(string $code): string
+    {
+        $code = Str::upper(trim($code));
+        $code = preg_replace('/\s+/', '-', $code) ?? $code;
+        $code = preg_replace('/[^A-Z0-9\-_]/', '', $code) ?? $code;
+        $code = substr($code, 0, 15);
+
+        if ($code === '' || Project::withTrashed()->where('code', $code)->exists()) {
+            $prefix = 'PRY-';
+            $max = 0;
+
+            foreach (Project::withTrashed()->where('code', 'like', $prefix.'%')->pluck('code') as $existing) {
+                if (preg_match('/^PRY-(\d+)$/', (string) $existing, $matches) === 1) {
+                    $max = max($max, (int) $matches[1]);
+                }
+            }
+
+            do {
+                $max++;
+                $code = sprintf('%s%03d', $prefix, $max);
+            } while (Project::withTrashed()->where('code', $code)->exists());
+        }
+
+        return $code;
+    }
+
+    private function resolveTaskCode(string $code, ?int $projectId): string
+    {
+        $code = Str::upper(trim($code));
+
+        if ($code !== '') {
+            $candidate = substr($code, 0, 25);
+
+            if (! Task::withTrashed()->where('code', $candidate)->whereNull('deleted_at')->exists()) {
+                return $candidate;
+            }
+        }
+
+        if ($projectId !== null) {
+            $project = Project::query()->find($projectId);
+
+            if ($project !== null) {
+                return $this->generateTaskCode($project);
+            }
+        }
+
+        return '';
+    }
+
+    private function generateTaskCode(Project $project): string
+    {
+        $prefix = Str::upper(trim((string) $project->code));
+        $prefix = substr($prefix !== '' ? $prefix : 'TAREA', 0, 12);
+        $pattern = '/^'.preg_quote($prefix, '/').'-(\d+)$/';
+        $max = 0;
+
+        foreach (Task::withTrashed()->where('code', 'like', $prefix.'-%')->pluck('code') as $code) {
+            if (preg_match($pattern, (string) $code, $matches) === 1) {
+                $max = max($max, (int) $matches[1]);
+            }
+        }
+
+        $next = $max + 1;
+
+        do {
+            $candidate = substr($prefix.'-'.$next, 0, 25);
+            $next++;
+        } while (Task::withTrashed()->where('code', $candidate)->exists());
+
+        return $candidate;
+    }
+
+    private function normalizeLowMediumHigh(string $value, string $default): string
+    {
+        return match (strtolower(trim($value))) {
+            'baja', 'low', 'b' => Task::PRIORITY_LOW,
+            'alta', 'high', 'h' => Task::PRIORITY_HIGH,
+            'media', 'medium', 'm' => Task::PRIORITY_MEDIUM,
+            default => $default,
+        };
+    }
+
+    /**
+     * @return array<int, array{value: string}>
+     */
+    private function toValueRows(mixed $value): array
+    {
+        if (is_string($value)) {
+            $value = trim($value);
+
+            return $value !== '' ? [['value' => $value]] : [];
+        }
+
+        $rows = [];
+
+        foreach ($this->scalarArray($value) as $item) {
+            $rows[] = ['value' => $item];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function scalarArray(mixed $value): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        $values = [];
+
+        foreach ($value as $item) {
+            if (is_array($item)) {
+                $item = $item['value'] ?? $item['name'] ?? $item['text'] ?? null;
+            }
+
+            $text = $this->str($item);
+
+            if ($text !== '') {
+                $values[] = $text;
+            }
+        }
+
+        return array_values($values);
+    }
+
+    /**
+     * @param  array<int, string>  $fields
+     * @param  array<string, callable(array<string, mixed>): string>  $extractors
+     * @return array<int, array<string, string>>
+     */
+    private function normalizeRows(mixed $value, array $fields, array $extractors): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        $rows = [];
+
+        foreach ($value as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $clean = [];
+            $hasValue = false;
+
+            foreach ($fields as $field) {
+                $extractor = $extractors[$field] ?? static fn (array $item): string => (string) ($item[$field] ?? '');
+                $text = $this->str($extractor($row));
+                $clean[$field] = $text;
+                $hasValue = $hasValue || $text !== '';
+            }
+
+            if ($hasValue) {
+                $rows[] = $clean;
+            }
+        }
+
+        return array_values($rows);
+    }
+
+    /**
+     * @return array<int, array{code: string, name: string, description: string, priority: string}>
+     */
+    private function normalizeRequirementRows(mixed $value, string $prefix): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        $rows = [];
+
+        foreach ($value as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $name = $this->str($row['name'] ?? $row['title'] ?? '');
+            $description = $this->str($row['description'] ?? $row['definition'] ?? '');
+            $code = Str::upper($this->str($row['code'] ?? ''));
+            $priority = SoftwareRequirementSpec::normalizePriority($row['priority'] ?? SoftwareRequirementSpec::PRIORITY_MEDIUM);
+
+            if ($name === '' && $description === '' && $code === '') {
+                continue;
+            }
+
+            $rows[] = [
+                'code' => substr($code, 0, 20),
+                'name' => $name,
+                'description' => $description,
+                'priority' => $priority,
+            ];
+        }
+
+        return $this->ensureRowCodes($rows, $prefix);
+    }
+
+    /**
+     * @return array<int, array{code: string, name: string, definition: string}>
+     */
+    private function normalizeBusinessRules(mixed $value): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        $rows = [];
+
+        foreach ($value as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $name = $this->str($row['name'] ?? $row['title'] ?? '');
+            $definition = $this->str($row['definition'] ?? $row['description'] ?? '');
+            $code = Str::upper($this->str($row['code'] ?? ''));
+
+            if ($name === '' && $definition === '' && $code === '') {
+                continue;
+            }
+
+            $rows[] = [
+                'code' => substr($code, 0, 20),
+                'name' => $name,
+                'definition' => $definition,
+            ];
+        }
+
+        return $this->ensureRowCodes($rows, 'RN');
+    }
+
+    /**
+     * @param  array<int, array<string, string>>  $rows
+     * @return array<int, array<string, string>>
+     */
+    private function ensureRowCodes(array $rows, string $prefix): array
+    {
+        $max = 0;
+
+        foreach ($rows as $row) {
+            if (preg_match('/-(\d+)$/', (string) ($row['code'] ?? ''), $matches) === 1) {
+                $max = max($max, (int) $matches[1]);
+            }
+        }
+
+        foreach ($rows as &$row) {
+            if (($row['code'] ?? '') === '') {
+                $max++;
+                $row['code'] = sprintf('%s-%02d', strtoupper($prefix), $max);
+            }
+        }
+        unset($row);
+
+        return array_values($rows);
+    }
+
+    /**
+     * @param  array<int, array{value: string}>  $rows
+     * @return array<int, string>|null
+     */
+    private function stringList(array $rows): ?array
+    {
+        $values = [];
+
+        foreach ($rows as $row) {
+            $value = is_array($row) ? $this->str($row['value'] ?? '') : $this->str($row);
+
+            if ($value !== '') {
+                $values[] = $value;
+            }
+        }
+
+        return $values !== [] ? array_values($values) : null;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  array<int, string>  $fields
+     * @return array<int, array<string, string>>|null
+     */
+    private function nullableRows(array $rows, array $fields): ?array
+    {
+        $clean = [];
+
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $cleanRow = [];
+            $hasValue = false;
+
+            foreach ($fields as $field) {
+                $value = $this->str($row[$field] ?? '');
+                $cleanRow[$field] = $value;
+                $hasValue = $hasValue || $value !== '';
+            }
+
+            if ($hasValue) {
+                $clean[] = $cleanRow;
+            }
+        }
+
+        return $clean !== [] ? array_values($clean) : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $rules
+     * @param  array<string, string>  $messages
+     */
+    private function validateOrFail(array $data, array $rules, array $messages = []): void
+    {
+        $validator = Validator::make($data, $rules, $messages);
+
+        if ($validator->fails()) {
+            throw new AiException('La IA devolvió datos incompletos o inválidos: '.(string) $validator->errors()->first());
+        }
+    }
+
+    private function str(mixed $value): string
+    {
+        if (is_string($value)) {
+            return trim($value);
+        }
+
+        if (is_int($value) || is_float($value)) {
+            return trim((string) $value);
+        }
+
+        if (is_bool($value)) {
+            return $value ? '1' : '0';
+        }
+
+        return '';
+    }
+
+    private function boolVal(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if (is_numeric($value)) {
+            return (int) $value !== 0;
+        }
+
+        $normalized = strtolower($this->str($value));
+
+        return in_array($normalized, ['1', 'true', 'si', 'sí', 'yes', 'y', 'on'], true);
+    }
+
+    private function dateVal(mixed $value): ?string
+    {
+        $text = $this->str($value);
+
+        if ($text === '') {
+            return null;
+        }
+
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $text) === 1) {
+            return $text;
+        }
+
+        try {
+            return Carbon::parse($text)->toDateString();
+        } catch (Throwable) {
+            return $text;
+        }
+    }
+
+    private function timeVal(mixed $value): ?string
+    {
+        $text = $this->str($value);
+
+        if ($text === '') {
+            return null;
+        }
+
+        if (preg_match('/(\d{1,2}):(\d{2})/', $text, $matches) !== 1) {
+            return null;
+        }
+
+        $hour = (int) $matches[1];
+        $minute = (int) $matches[2];
+
+        if ($hour > 23 || $minute > 59) {
+            return null;
+        }
+
+        return sprintf('%02d:%02d', $hour, $minute);
+    }
+
+    private function textOrDash(string $value): string
+    {
+        return trim($value) !== '' ? trim($value) : '—';
+    }
+
+    private function limitText(string $value, int $limit): string
+    {
+        $value = trim($value);
+
+        if ($value === '') {
+            return '—';
+        }
+
+        return Str::limit($value, $limit, '…');
+    }
+}

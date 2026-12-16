@@ -95,6 +95,39 @@ class ProjectsIndex extends Component
         $this->showFormModal = true;
     }
 
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    #[On('ai-prefill-projects')]
+    public function prefillFromAi(array $data = []): void
+    {
+        Gate::authorize('use-ai');
+        Gate::authorize('create', Project::class);
+
+        $this->resetForm();
+        $this->showDetailModal = false;
+        $this->viewingProjectId = null;
+
+        $status = (string) ($data['status'] ?? Project::STATUS_ACTIVE);
+        $color = (string) ($data['color'] ?? Project::DEFAULT_COLOR);
+
+        $this->code = trim((string) ($data['code'] ?? ''));
+        $this->name = trim((string) ($data['name'] ?? ''));
+        $this->description = (string) ($data['description'] ?? '');
+        $this->status = array_key_exists($status, Project::statuses()) ? $status : Project::STATUS_ACTIVE;
+        $this->start_date = filled($data['start_date'] ?? null) ? (string) $data['start_date'] : null;
+        $this->end_date = filled($data['end_date'] ?? null) ? (string) $data['end_date'] : null;
+        $this->color = array_key_exists($color, Project::colors()) ? $color : Project::DEFAULT_COLOR;
+
+        $this->showFormModal = true;
+    }
+
+    #[On('refresh-module-data')]
+    public function refreshFromAi(): void
+    {
+        $this->resetPage();
+    }
+
     public function openEditModal(int $projectId): void
     {
         $project = Project::query()->findOrFail($projectId);
@@ -308,7 +341,10 @@ class ProjectsIndex extends Component
         ];
 
         $viewingProject = $this->viewingProjectId !== null
-            ? Project::query()->with('creator:id,name')->find($this->viewingProjectId)
+            ? Project::query()
+                ->with('creator:id,name')
+                ->withCount('requirementSpecs as requirement_specs_count')
+                ->find($this->viewingProjectId)
             : null;
 
         return view('livewire.projects.projects-index', [

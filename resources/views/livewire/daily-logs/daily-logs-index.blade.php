@@ -96,6 +96,13 @@
                 </svg>
                 Registrar Día
             </x-glass-button>
+            <x-glass-button variant="success" wire:click="$dispatch('open-ai-generator', { module: 'daily_logs' })" class="shrink-0 gap-2 self-start sm:self-auto">
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4M5 7v4l4 4m0-4V4m4 4v12m-4-4h12" />
+                </svg>
+                ✨ Generar con IA
+            </x-glass-button>
+            <livewire:ai.module-ai-generator-modal module="daily_logs" />
         </div>
     </div>
 
@@ -177,6 +184,32 @@
                     <x-glass-button variant="outline" size="sm" type="button" wire:click="applyDateRange" class="h-[34px]">
                         Aplicar
                     </x-glass-button>
+                    <x-glass-button variant="success" size="sm" type="button" wire:click="exportCsv" class="h-[34px] gap-2">
+                        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        Exportar CSV
+                    </x-glass-button>
+                    <a
+                        href="{{ route('daily-logs-report.generate', ['start_date' => $startDate, 'end_date' => $endDate]) }}"
+                        target="_blank"
+                        rel="noopener"
+                        class="inline-flex h-[34px] items-center justify-center gap-2 rounded-xl bg-[var(--color-glass-primary)] px-3 py-1.5 text-xs font-medium text-white transition-all duration-200 hover:bg-[#1d4ed8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] focus-visible:ring-offset-2"
+                    >
+                        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                        </svg>
+                        Vista previa PDF
+                    </a>
+                    <a
+                        href="{{ route('daily-logs-report.generate', ['start_date' => $startDate, 'end_date' => $endDate, 'download' => 1]) }}"
+                        class="inline-flex h-[34px] items-center justify-center gap-2 rounded-xl border border-[var(--color-glass-border)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--color-glass-text)] transition-all duration-200 hover:bg-[#f8fafc] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] focus-visible:ring-offset-2"
+                    >
+                        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        Descargar PDF
+                    </a>
                 </div>
             </div>
         </div>

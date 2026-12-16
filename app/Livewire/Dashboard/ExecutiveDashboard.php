@@ -10,6 +10,7 @@ use App\Models\DeliveryAct;
 use App\Models\ImprovementSuggestion;
 use App\Models\MeetingMinute;
 use App\Models\Project;
+use App\Models\SoftwareRequirementSpec;
 use App\Models\Task;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Carbon;
@@ -35,6 +36,7 @@ class ExecutiveDashboard extends Component
                     ImprovementSuggestion::STATUS_PENDING,
                     ImprovementSuggestion::STATUS_UNDER_REVIEW,
                 ]),
+                'requirementSpecs as requirement_specs_count',
             ])
             ->withSum('dailyLogItems as total_minutes', 'minutes')
             ->orderBy('name')
@@ -216,6 +218,11 @@ class ExecutiveDashboard extends Component
             ->limit(5)
             ->get();
 
+        $requirementSpecsCount = SoftwareRequirementSpec::query()->count();
+        $approvedRequirementSpecsCount = SoftwareRequirementSpec::query()
+            ->where('status', SoftwareRequirementSpec::STATUS_APPROVED)
+            ->count();
+
         return view('livewire.dashboard.executive-dashboard', [
             'today' => $today,
             'weekStart' => $weekStart,
@@ -248,6 +255,8 @@ class ExecutiveDashboard extends Component
                 'approved_suggestions' => $approvedSuggestions,
                 'converted_suggestions' => $convertedSuggestions,
                 'total_suggestions' => $totalSuggestions,
+                'requirement_specs_count' => $requirementSpecsCount,
+                'approved_requirement_specs_count' => $approvedRequirementSpecsCount,
             ],
         ])->extends('layouts.app')->title('| Dashboard');
     }

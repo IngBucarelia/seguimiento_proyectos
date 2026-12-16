@@ -183,6 +183,16 @@ class Project extends Model
     }
 
     /**
+     * Software requirement specification documents (ERS) associated with this project.
+     *
+     * @return HasMany<SoftwareRequirementSpec, $this>
+     */
+    public function requirementSpecs(): HasMany
+    {
+        return $this->hasMany(SoftwareRequirementSpec::class);
+    }
+
+    /**
      * Spanish label for the project status.
      */
     protected function statusLabel(): Attribute

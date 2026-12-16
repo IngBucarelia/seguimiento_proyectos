@@ -66,40 +66,6 @@ document.addEventListener('livewire:init', () => {
             });
         }
     });
-
-    window.Livewire.on('print-meeting-minute', (event) => {
-        const html = event?.html ?? '';
-
-        if (! html) {
-            window.toast('error', 'No se pudo preparar el documento para imprimir.');
-
-            return;
-        }
-
-        const iframe = document.createElement('iframe');
-        iframe.setAttribute('title', event?.title ?? 'Documento para imprimir');
-        iframe.style.position = 'fixed';
-        iframe.style.right = '0';
-        iframe.style.bottom = '0';
-        iframe.style.width = '0';
-        iframe.style.height = '0';
-        iframe.style.border = '0';
-        iframe.onload = () => {
-            const frameWindow = iframe.contentWindow;
-
-            if (! frameWindow) {
-                iframe.remove();
-
-                return;
-            }
-
-            frameWindow.focus();
-            frameWindow.print();
-            window.setTimeout(() => iframe.remove(), 1200);
-        };
-        iframe.srcdoc = html;
-        document.body.appendChild(iframe);
-    });
 });
 
 // Nota: Livewire 3 incluye y arranca su propia instancia de Alpine.

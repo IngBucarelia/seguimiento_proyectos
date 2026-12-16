@@ -1,27 +1,18 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Http\RedirectResponse;
 
 class DashboardController extends Controller
 {
     /**
      * Muestra el panel de inicio del sistema.
      */
-    public function index(Request $request)
+    public function index(): RedirectResponse
     {
-        $user = Auth::user();
-
-        return view('dashboard', [
-            'user'  => $user,
-            'stats' => [
-                'proyectos'   => 0,
-                'tareas'      => 0,
-                'seguimiento' => 0,
-                'actas'       => 0,
-            ],
-        ]);
+        return redirect()->route('dashboard.executive');
     }
 }

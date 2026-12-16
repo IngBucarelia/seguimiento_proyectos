@@ -104,6 +104,40 @@ class ImprovementSuggestionsIndex extends Component
         $this->showFormModal = true;
     }
 
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    #[On('ai-prefill-improvements')]
+    public function prefillFromAi(array $data = [], ?int $projectId = null): void
+    {
+        Gate::authorize('use-ai');
+        Gate::authorize('create', ImprovementSuggestion::class);
+
+        $this->resetForm();
+        $this->showDetailModal = false;
+        $this->viewingSuggestionId = null;
+        $this->conversionProjectId = '';
+
+        $priority = (string) ($data['priority'] ?? ImprovementSuggestion::PRIORITY_MEDIUM);
+
+        $this->projectId = $projectId !== null ? (string) $projectId : null;
+        $this->title = trim((string) ($data['title'] ?? ''));
+        $this->priority = array_key_exists($priority, ImprovementSuggestion::priorities())
+            ? $priority
+            : ImprovementSuggestion::PRIORITY_MEDIUM;
+        $this->description = (string) ($data['description'] ?? '');
+        $this->expectedBenefit = (string) ($data['expectedBenefit'] ?? '');
+        $this->adminNotes = (string) ($data['adminNotes'] ?? '');
+
+        $this->showFormModal = true;
+    }
+
+    #[On('refresh-module-data')]
+    public function refreshFromAi(): void
+    {
+        $this->resetPage();
+    }
+
     public function openEditModal(int $suggestionId): void
     {
         $suggestion = ImprovementSuggestion::query()->findOrFail($suggestionId);

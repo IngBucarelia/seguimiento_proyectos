@@ -109,6 +109,75 @@ class DailyLogsIndex extends Component
         $this->showFormModal = true;
     }
 
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    #[On('ai-prefill-daily_logs')]
+    public function prefillFromAi(array $data = [], ?int $projectId = null): void
+    {
+        Gate::authorize('use-ai');
+        Gate::authorize('create', DailyLog::class);
+
+        $this->resetForm();
+        $this->showDetailModal = false;
+        $this->viewingLogId = null;
+
+        $isNonWorkingDay = (bool) ($data['isNonWorkingDay'] ?? false);
+
+        $this->formDate = filled($data['formDate'] ?? null)
+            ? (string) $data['formDate']
+            : Carbon::today()->toDateString();
+        $this->isNonWorkingDay = $isNonWorkingDay;
+        $this->nonWorkingReason = (string) ($data['nonWorkingReason'] ?? '');
+        $this->yesterdaySummary = (string) ($data['yesterdaySummary'] ?? '');
+        $this->todayPlan = (string) ($data['todayPlan'] ?? '');
+        $this->impediments = (string) ($data['impediments'] ?? '');
+        $this->items = [];
+        $this->itemSequence = 0;
+
+        if (! $isNonWorkingDay && is_array($data['items'] ?? null)) {
+            foreach ($data['items'] as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $rowProjectId = filled($row['project_id'] ?? null)
+                    ? (string) $row['project_id']
+                    : ($projectId !== null ? (string) $projectId : '');
+
+                $this->itemSequence++;
+                $key = 'item-'.$this->itemSequence;
+
+                $this->items[$key] = [
+                    'id' => null,
+                    'project_id' => $rowProjectId,
+                    'task_id' => filled($row['task_id'] ?? null) ? (string) $row['task_id'] : '',
+                    'start_time' => filled($row['start_time'] ?? null) ? (string) $row['start_time'] : '',
+                    'end_time' => filled($row['end_time'] ?? null) ? (string) $row['end_time'] : '',
+                    'minutes' => (int) ($row['minutes'] ?? 0),
+                    'activity' => (string) ($row['activity'] ?? ''),
+                    'manual_minutes' => (bool) ($row['manual_minutes'] ?? false),
+                ];
+            }
+        }
+
+        if (! $isNonWorkingDay && $this->items === []) {
+            $this->addItem();
+        }
+
+        $this->showFormModal = true;
+    }
+
+    #[On('refresh-module-data')]
+    public function refreshFromAi(): void
+    {
+        $today = Carbon::today()->toDateString();
+
+        if ($this->startDate === '' || $this->endDate === '' || $today < $this->startDate || $today > $this->endDate) {
+            $this->setCurrentWeek();
+        }
+    }
+
     public function openEditModal(int $logId): void
     {
         $log = DailyLog::query()->with('items')->findOrFail($logId);

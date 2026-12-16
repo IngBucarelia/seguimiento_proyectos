@@ -104,6 +104,73 @@ class DeliveryActsIndex extends Component
         $this->showFormModal = true;
     }
 
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    #[On('ai-prefill-delivery_acts')]
+    public function prefillFromAi(array $data = [], ?int $projectId = null): void
+    {
+        Gate::authorize('use-ai');
+        Gate::authorize('create', DeliveryAct::class);
+
+        $this->resetForm();
+        $this->showDetailModal = false;
+        $this->viewingActId = null;
+
+        $status = (string) ($data['status'] ?? DeliveryAct::STATUS_DRAFT);
+
+        $this->projectId = $projectId !== null ? (string) $projectId : null;
+        $this->title = trim((string) ($data['title'] ?? ''));
+        $this->deliveryDate = filled($data['deliveryDate'] ?? null)
+            ? (string) $data['deliveryDate']
+            : Carbon::today()->toDateString();
+        $this->versionOrMilestone = filled($data['versionOrMilestone'] ?? null) ? (string) $data['versionOrMilestone'] : null;
+        $this->status = array_key_exists($status, DeliveryAct::statuses()) ? $status : DeliveryAct::STATUS_DRAFT;
+
+        if (filled($data['deliveredBy'] ?? null)) {
+            $this->deliveredBy = (string) $data['deliveredBy'];
+        }
+
+        $this->receivedBy = filled($data['receivedBy'] ?? null) ? (string) $data['receivedBy'] : null;
+        $this->summary = (string) ($data['summary'] ?? '');
+        $this->acceptanceCriteria = (string) ($data['acceptanceCriteria'] ?? '');
+        $this->observations = (string) ($data['observations'] ?? '');
+
+        $deliverables = [];
+
+        foreach ((array) ($data['deliverables'] ?? []) as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $name = trim((string) ($row['name'] ?? ''));
+            $type = trim((string) ($row['type'] ?? ''));
+            $notes = trim((string) ($row['notes'] ?? ''));
+
+            if ($name === '' && $type === '' && $notes === '') {
+                continue;
+            }
+
+            $deliverables[] = [
+                'name' => $name,
+                'type' => $type,
+                'notes' => $notes,
+            ];
+        }
+
+        if ($deliverables !== []) {
+            $this->deliverables = $deliverables;
+        }
+
+        $this->showFormModal = true;
+    }
+
+    #[On('refresh-module-data')]
+    public function refreshFromAi(): void
+    {
+        $this->resetPage();
+    }
+
     public function openEditModal(int $actId): void
     {
         $deliveryAct = DeliveryAct::query()->findOrFail($actId);

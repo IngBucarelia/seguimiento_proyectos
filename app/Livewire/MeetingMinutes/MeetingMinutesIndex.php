@@ -141,6 +141,97 @@ class MeetingMinutesIndex extends Component
         $this->showFormModal = true;
     }
 
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    #[On('ai-prefill-meeting_minutes')]
+    public function prefillFromAi(array $data = [], ?int $projectId = null): void
+    {
+        Gate::authorize('use-ai');
+        Gate::authorize('create', MeetingMinute::class);
+
+        $this->resetForm();
+        $this->showDetailModal = false;
+        $this->viewingMinuteId = null;
+        $this->conversionProjectId = '';
+
+        $this->projectId = $projectId !== null ? (string) $projectId : null;
+        $this->title = trim((string) ($data['title'] ?? ''));
+        $this->meetingDate = filled($data['meetingDate'] ?? null)
+            ? (string) $data['meetingDate']
+            : Carbon::today()->toDateString();
+        $this->startTime = filled($data['startTime'] ?? null) ? (string) $data['startTime'] : null;
+        $this->endTime = filled($data['endTime'] ?? null) ? (string) $data['endTime'] : null;
+        $this->locationOrLink = filled($data['locationOrLink'] ?? null) ? (string) $data['locationOrLink'] : null;
+        $this->agenda = (string) ($data['agenda'] ?? '');
+        $this->notes = (string) ($data['notes'] ?? '');
+        $this->agreements = (string) ($data['agreements'] ?? '');
+
+        $this->attendees = [];
+
+        foreach ((array) ($data['attendees'] ?? []) as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $name = trim((string) ($row['name'] ?? ''));
+            $role = trim((string) ($row['role'] ?? ''));
+
+            if ($name === '' && $role === '') {
+                continue;
+            }
+
+            $this->attendees[] = [
+                'name' => $name,
+                'role' => $role,
+            ];
+        }
+
+        if ($this->attendees === []) {
+            $this->attendees = [['name' => '', 'role' => '']];
+        }
+
+        $this->actionItems = [];
+
+        foreach ((array) ($data['actionItems'] ?? []) as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $description = trim((string) ($row['description'] ?? ''));
+            $responsible = trim((string) ($row['responsible'] ?? ''));
+            $dueDate = filled($row['due_date'] ?? null) ? (string) $row['due_date'] : null;
+
+            if ($description === '' && $responsible === '' && $dueDate === null) {
+                continue;
+            }
+
+            $this->actionItems[] = [
+                'description' => $description,
+                'responsible' => $responsible,
+                'due_date' => $dueDate,
+                'converted_task_id' => null,
+            ];
+        }
+
+        if ($this->actionItems === []) {
+            $this->actionItems = [[
+                'description' => '',
+                'responsible' => '',
+                'due_date' => null,
+                'converted_task_id' => null,
+            ]];
+        }
+
+        $this->showFormModal = true;
+    }
+
+    #[On('refresh-module-data')]
+    public function refreshFromAi(): void
+    {
+        $this->resetPage();
+    }
+
     public function openEditModal(int $minuteId): void
     {
         $minute = MeetingMinute::query()->findOrFail($minuteId);
@@ -465,21 +556,6 @@ class MeetingMinutesIndex extends Component
             type: 'success',
             message: "Acta de reunión «{$minuteCode}» eliminada correctamente.",
         );
-    }
-
-    public function printMinute(int $minuteId): void
-    {
-        $minute = MeetingMinute::query()
-            ->with(['project:id,code,name,color', 'creator:id,name'])
-            ->findOrFail($minuteId);
-
-        Gate::authorize('view', $minute);
-
-        $html = view('livewire.meeting-minutes.partials.print-minute', [
-            'minute' => $minute,
-        ])->render();
-
-        $this->dispatch('print-meeting-minute', html: $html, title: 'Acta '.$minute->code);
     }
 
     public function render(): View

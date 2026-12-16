@@ -10,20 +10,30 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Task extends Model
 {
+    use SoftDeletes;
+
     public const PRIORITY_LOW = 'low';
 
     public const PRIORITY_MEDIUM = 'medium';
 
     public const PRIORITY_HIGH = 'high';
 
-    public const STATUS_OPEN = 'open';
+    public const STATUS_PENDING = 'pending';
 
     public const STATUS_IN_PROGRESS = 'in_progress';
 
-    public const STATUS_COMPLETED = 'completed';
+    public const STATUS_REVIEW = 'review';
+
+    public const STATUS_DONE = 'done';
+
+    // Mantener constantes antiguas para compatibilidad
+    public const STATUS_OPEN = self::STATUS_PENDING;
+
+    public const STATUS_COMPLETED = self::STATUS_DONE;
 
     /**
      * The attributes that are mass assignable.
@@ -37,7 +47,9 @@ class Task extends Model
         'description',
         'priority',
         'status',
+        'due_date',
         'completed_at',
+        'created_by',
     ];
 
     /**
@@ -47,7 +59,7 @@ class Task extends Model
      */
     protected $attributes = [
         'priority' => self::PRIORITY_MEDIUM,
-        'status' => self::STATUS_OPEN,
+        'status' => self::STATUS_PENDING,
     ];
 
     /**
@@ -58,6 +70,7 @@ class Task extends Model
     protected function casts(): array
     {
         return [
+            'due_date' => 'date',
             'completed_at' => 'datetime',
         ];
     }
@@ -68,7 +81,7 @@ class Task extends Model
     protected static function booted(): void
     {
         static::saving(function (Task $task): void {
-            if ($task->status === self::STATUS_COMPLETED) {
+            if ($task->status === self::STATUS_DONE) {
                 $task->completed_at ??= now();
             } else {
                 $task->completed_at = null;
@@ -98,9 +111,10 @@ class Task extends Model
     public static function statuses(): array
     {
         return [
-            self::STATUS_OPEN => 'Abierta',
+            self::STATUS_PENDING => 'Pendiente',
             self::STATUS_IN_PROGRESS => 'En progreso',
-            self::STATUS_COMPLETED => 'Completada',
+            self::STATUS_REVIEW => 'En revisión',
+            self::STATUS_DONE => 'Completada',
         ];
     }
 
@@ -171,6 +185,16 @@ class Task extends Model
     }
 
     /**
+     * The user who created this task.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /**
      * Daily log activity blocks associated with this task.
      *
      * @return HasMany<DailyLogItem, $this>
@@ -178,6 +202,34 @@ class Task extends Model
     public function dailyLogItems(): HasMany
     {
         return $this->hasMany(DailyLogItem::class);
+    }
+
+    /**
+     * Suggest the next task code for a given project.
+     */
+    public static function suggestNextCode(int|Project $project): string
+    {
+        $projectModel = $project instanceof Project ? $project : Project::find($project);
+
+        if (! $projectModel) {
+            return '';
+        }
+
+        $prefix = $projectModel->code;
+
+        $lastTask = static::query()
+            ->where('code', 'like', "{$prefix}-%")
+            ->orderByRaw('CAST(SUBSTRING(code, LENGTH(?) + 2) AS UNSIGNED) DESC', [$prefix])
+            ->first();
+
+        if (! $lastTask) {
+            return "{$prefix}-1";
+        }
+
+        // Extraer el número del último código
+        $lastNumber = (int) str_replace("{$prefix}-", '', $lastTask->code);
+
+        return "{$prefix}-".($lastNumber + 1);
     }
 
     /**
@@ -197,9 +249,10 @@ class Task extends Model
     {
         return Attribute::get(
             fn (): string => match ($this->status) {
-                self::STATUS_OPEN => '#64748b',
+                self::STATUS_PENDING => '#64748b',
                 self::STATUS_IN_PROGRESS => '#d97706',
-                self::STATUS_COMPLETED => '#059669',
+                self::STATUS_REVIEW => '#2563eb',
+                self::STATUS_DONE => '#059669',
                 default => '#64748b',
             }
         );
@@ -212,9 +265,10 @@ class Task extends Model
     {
         return Attribute::get(
             fn (): string => match ($this->status) {
-                self::STATUS_OPEN => 'neutral',
+                self::STATUS_PENDING => 'neutral',
                 self::STATUS_IN_PROGRESS => 'warning',
-                self::STATUS_COMPLETED => 'success',
+                self::STATUS_REVIEW => 'primary',
+                self::STATUS_DONE => 'success',
                 default => 'neutral',
             }
         );
@@ -257,6 +311,18 @@ class Task extends Model
                 self::PRIORITY_HIGH => 'danger',
                 default => 'neutral',
             }
+        );
+    }
+
+    /**
+     * Check if task is overdue.
+     */
+    protected function isOverdue(): Attribute
+    {
+        return Attribute::get(
+            fn (): bool => $this->due_date !== null
+                && $this->status !== self::STATUS_DONE
+                && $this->due_date->isPast()
         );
     }
 }
