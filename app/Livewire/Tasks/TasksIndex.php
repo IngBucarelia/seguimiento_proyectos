@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Livewire\Tasks;
 
 use App\Models\Project;
+use App\Models\SoftwareRequirementSpec;
 use App\Models\Task;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -43,6 +44,8 @@ class TasksIndex extends Component
 
     public string $projectId = '';
 
+    public string $requirementReference = '';
+
     public string $code = '';
 
     public string $title = '';
@@ -77,6 +80,9 @@ class TasksIndex extends Component
 
     public function updatedProjectId(mixed $value): void
     {
+        $this->requirementReference = '';
+        $this->resetValidation('requirementReference');
+
         if (! $this->editingTaskId && is_numeric($value)) {
             $this->code = Task::suggestNextCode((int) $value);
         }
@@ -187,9 +193,10 @@ class TasksIndex extends Component
 
         $validated = $this->validate($this->rules());
 
-        $task = new Task($validated);
-        $task->created_by = Auth::id();
-        $task->save();
+        Task::query()->create([
+            ...$this->taskData($validated),
+            'created_by' => Auth::id(),
+        ]);
 
         $this->resetForm();
         $this->showFormModal = false;
@@ -209,7 +216,7 @@ class TasksIndex extends Component
 
         $validated = $this->validate($this->rules());
 
-        $task->fill($validated);
+        $task->fill($this->taskData($validated));
         $task->save();
 
         $this->resetForm();
@@ -294,6 +301,7 @@ class TasksIndex extends Component
         $this->reset([
             'editingTaskId',
             'projectId',
+            'requirementReference',
             'code',
             'title',
             'description',
@@ -312,6 +320,15 @@ class TasksIndex extends Component
     {
         $this->editingTaskId = $task->id;
         $this->projectId = (string) $task->project_id;
+        $this->requirementReference = $task->requirement_spec_id !== null
+            && $task->requirement_type !== null
+            && $task->requirement_code !== null
+            ? implode(':', [
+                $task->requirement_spec_id,
+                $task->requirement_type,
+                $task->requirement_code,
+            ])
+            : '';
         $this->code = $task->code;
         $this->title = $task->title;
         $this->description = $task->description ?? '';
@@ -332,7 +349,10 @@ class TasksIndex extends Component
             : 'all';
 
         $tasks = Task::query()
-            ->with('project:id,code,name,color')
+            ->with([
+                'project:id,code,name,color',
+                'requirementSpec:id,code,version,functional_requirements,non_functional_requirements',
+            ])
             ->when($searchTerm !== '', fn (Builder $query) => $query->search($searchTerm))
             ->when($projectFilter !== 'all', fn (Builder $query) => $query->byProject($projectFilter))
             ->when($statusFilter !== 'all', fn (Builder $query) => $query->byStatus($statusFilter))
@@ -366,7 +386,12 @@ class TasksIndex extends Component
         ];
 
         $viewingTask = $this->viewingTaskId !== null
-            ? Task::query()->with('project:id,code,name,color')->find($this->viewingTaskId)
+            ? Task::query()
+                ->with([
+                    'project:id,code,name,color',
+                    'requirementSpec:id,code,version,functional_requirements,non_functional_requirements',
+                ])
+                ->find($this->viewingTaskId)
             : null;
 
         $hasActiveFilters = $searchTerm !== ''
@@ -377,6 +402,7 @@ class TasksIndex extends Component
         return view('livewire.tasks.tasks-index', [
             'tasks' => $tasks,
             'projects' => $projects,
+            'requirementGroups' => $this->requirementGroups($this->projectId),
             'stats' => $stats,
             'viewingTask' => $viewingTask,
             'hasActiveFilters' => $hasActiveFilters,
@@ -395,6 +421,12 @@ class TasksIndex extends Component
                 'required',
                 'integer',
                 Rule::exists('projects', 'id')->whereNull('deleted_at'),
+            ],
+            'requirementReference' => [
+                'nullable',
+                'string',
+                'max:100',
+                Rule::in($this->availableRequirementReferences()),
             ],
             'code' => [
                 'required',
@@ -439,12 +471,181 @@ class TasksIndex extends Component
     {
         return [
             'projectId' => 'proyecto',
+            'requirementReference' => 'requisito asociado',
             'code' => 'código',
             'title' => 'título',
             'description' => 'descripción',
             'priority' => 'prioridad',
             'status' => 'estado',
             'dueDate' => 'fecha límite',
+        ];
+    }
+
+    /**
+     * Custom validation messages.
+     *
+     * @return array<string, string>
+     */
+    protected function messages(): array
+    {
+        return [
+            'requirementReference.in' => 'Selecciona un requisito válido del proyecto elegido.',
+        ];
+    }
+
+    /**
+     * Map Livewire form fields to Task database columns.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array<string, mixed>
+     */
+    private function taskData(array $validated): array
+    {
+        $requirement = $this->parseRequirementReference(
+            (string) ($validated['requirementReference'] ?? ''),
+        );
+
+        return [
+            'project_id' => (int) $validated['projectId'],
+            'requirement_spec_id' => $requirement['spec_id'] ?? null,
+            'requirement_type' => $requirement['type'] ?? null,
+            'requirement_code' => $requirement['code'] ?? null,
+            'code' => (string) $validated['code'],
+            'title' => (string) $validated['title'],
+            'description' => filled($validated['description'] ?? null)
+                ? (string) $validated['description']
+                : null,
+            'priority' => (string) $validated['priority'],
+            'status' => (string) $validated['status'],
+            'due_date' => filled($validated['dueDate'] ?? null)
+                ? (string) $validated['dueDate']
+                : null,
+        ];
+    }
+
+    /**
+     * Requirements available for the selected project, grouped by ERS document.
+     *
+     * @return list<array{label: string, options: list<array{value: string, label: string}>}>
+     */
+    private function requirementGroups(mixed $projectId): array
+    {
+        if (! is_numeric($projectId)) {
+            return [];
+        }
+
+        $specs = SoftwareRequirementSpec::query()
+            ->where('project_id', (int) $projectId)
+            ->orderByDesc('issue_date')
+            ->orderByDesc('id')
+            ->get([
+                'id',
+                'code',
+                'title',
+                'version',
+                'functional_requirements',
+                'non_functional_requirements',
+            ]);
+
+        $groups = [];
+        $typeFields = [
+            Task::REQUIREMENT_TYPE_FUNCTIONAL => [
+                'field' => 'functional_requirements',
+                'label' => 'Funcional',
+            ],
+            Task::REQUIREMENT_TYPE_NON_FUNCTIONAL => [
+                'field' => 'non_functional_requirements',
+                'label' => 'No funcional',
+            ],
+        ];
+
+        foreach ($specs as $spec) {
+            $options = [];
+
+            foreach ($typeFields as $type => $config) {
+                $rows = $spec->{$config['field']};
+
+                if (! is_array($rows)) {
+                    continue;
+                }
+
+                foreach ($rows as $row) {
+                    if (! is_array($row)) {
+                        continue;
+                    }
+
+                    $code = trim((string) ($row['code'] ?? ''));
+
+                    if ($code === '') {
+                        continue;
+                    }
+
+                    $name = trim((string) ($row['name'] ?? ''));
+                    $options[] = [
+                        'value' => implode(':', [$spec->id, $type, $code]),
+                        'label' => sprintf(
+                            '[%s] %s%s',
+                            $config['label'],
+                            $code,
+                            $name !== '' ? ' · '.$name : '',
+                        ),
+                    ];
+                }
+            }
+
+            if ($options === []) {
+                continue;
+            }
+
+            $groups[] = [
+                'label' => sprintf('%s %s · %s', $spec->code, $spec->version, $spec->title),
+                'options' => $options,
+            ];
+        }
+
+        return $groups;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function availableRequirementReferences(): array
+    {
+        $references = [];
+
+        foreach ($this->requirementGroups($this->projectId) as $group) {
+            foreach ($group['options'] as $option) {
+                $references[] = $option['value'];
+            }
+        }
+
+        return $references;
+    }
+
+    /**
+     * @return array{spec_id: int, type: string, code: string}|null
+     */
+    private function parseRequirementReference(string $reference): ?array
+    {
+        if ($reference === '') {
+            return null;
+        }
+
+        $parts = explode(':', $reference, 3);
+
+        if (
+            count($parts) !== 3
+            || ! is_numeric($parts[0])
+            || ! array_key_exists($parts[1], Task::requirementTypes())
+            || trim($parts[2]) === ''
+        ) {
+            return null;
+        }
+
+        return [
+            'spec_id' => (int) $parts[0],
+            'type' => $parts[1],
+            'code' => trim($parts[2]),
         ];
     }
 }

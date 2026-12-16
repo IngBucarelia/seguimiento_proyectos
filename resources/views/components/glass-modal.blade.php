@@ -1,17 +1,31 @@
-@props(['title' => 'Modal', 'class' => null, 'width' => 'max-w-2xl'])
+@props([
+    'title' => 'Modal',
+    'class' => null,
+    'width' => 'max-w-2xl',
+    'openProperty' => null,
+])
 
-<!-- El estado open/close lo gestiona Alpine (x-data="...") en el componente Livewire/padre. -->
+@php
+    $visibilityExpression = $openProperty !== null
+        ? '$wire.'.$openProperty
+        : 'open';
+    $closeExpression = $openProperty !== null
+        ? "\$wire.set('{$openProperty}', false)"
+        : 'open = false';
+@endphp
+
+<!-- Sin open-property, el estado open/close lo gestiona Alpine en el componente padre. -->
 <!-- Se teletransporta a body para que ancestros con backdrop-filter/overflow no rompan el position: fixed. -->
 <template x-teleport="body">
 <div
-    x-show="open"
+    x-show="{{ $visibilityExpression }}"
     x-cloak
-    @keydown.escape="open = false"
+    @keydown.escape="{{ $closeExpression }}"
     class="fixed inset-0 z-50 flex items-center justify-center p-4 md:p-6"
 >
     <!-- Fondo vidrio difuminado -->
     <div
-        @click="open = false"
+        @click="{{ $closeExpression }}"
         class="absolute inset-0 bg-black/35 backdrop-blur-sm transition-opacity duration-200"
         aria-hidden="true"
     ></div>
@@ -36,7 +50,8 @@
         <div class="p-6 border-b border-[var(--color-glass-border)]/50 flex items-center justify-between">
             <h3 class="text-lg font-semibold text-[var(--color-glass-text)] tracking-tight">{{ $title }}</h3>
             <button
-                @click="open = false"
+                type="button"
+                @click="{{ $closeExpression }}"
                 class="rounded-xl p-2 hover:bg-[rgba(0,0,0,0.06)] transition-colors flex items-center justify-center"
                 aria-label="Cerrar modal"
             >

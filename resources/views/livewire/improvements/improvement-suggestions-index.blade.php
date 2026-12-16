@@ -70,35 +70,7 @@
                 </p>
             </div>
 
-            @php
-                $improvementReportQuery = array_filter([
-                    'status' => $statusFilter !== 'all' ? $statusFilter : null,
-                    'priority' => $priorityFilter !== 'all' ? $priorityFilter : null,
-                    'project_id' => $projectFilter !== 'all' ? $projectFilter : null,
-                    'search' => trim($search) !== '' ? trim($search) : null,
-                ], static fn ($value): bool => $value !== null && $value !== '');
-            @endphp
             <div class="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
-                <a
-                    href="{{ route('improvements-report.generate', $improvementReportQuery) }}"
-                    target="_blank"
-                    rel="noopener"
-                    class="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-glass-border)] bg-transparent px-4 py-2 text-sm font-medium text-[var(--color-glass-text)] transition-all duration-200 hover:bg-[#f8fafc] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] focus-visible:ring-offset-2"
-                >
-                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                    </svg>
-                    Vista previa PDF
-                </a>
-                <a
-                    href="{{ route('improvements-report.generate', $improvementReportQuery + ['download' => 1]) }}"
-                    class="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-glass-border)] bg-transparent px-4 py-2 text-sm font-medium text-[var(--color-glass-text)] transition-all duration-200 hover:bg-[#f8fafc] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] focus-visible:ring-offset-2"
-                >
-                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                    </svg>
-                    Descargar PDF
-                </a>
                 <x-glass-button variant="primary" wire:click="openCreateModal" class="gap-2">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
@@ -455,8 +427,8 @@
     </x-glass-card>
 
     {{-- Modal Ver Detalle de Propuesta de Mejora --}}
-    <div x-data="{ open: $wire.entangle('showDetailModal').live }">
-        <x-glass-modal title="Detalle de la propuesta de mejora" width="max-w-4xl">
+    <div>
+        <x-glass-modal title="Detalle de la propuesta de mejora" width="max-w-4xl" open-property="showDetailModal">
             @if($viewingSuggestion)
                 @php
                     $detailStatusColor = $viewingSuggestion->status_color;
@@ -720,7 +692,7 @@
             @endif
 
             <x-slot name="footer">
-                <x-glass-button variant="ghost" type="button" @click="open = false">Cerrar</x-glass-button>
+                <x-glass-button variant="ghost" type="button" wire:click="$set('showDetailModal', false)">Cerrar</x-glass-button>
                 @if($viewingSuggestion)
                     <x-glass-button
                         variant="primary"
@@ -739,8 +711,12 @@
     </div>
 
     {{-- Modal Crear / Editar Propuesta de Mejora --}}
-    <div x-data="{ open: $wire.entangle('showFormModal').live }">
-        <x-glass-modal :title="$editingSuggestionId ? 'Editar propuesta de mejora' : 'Nueva propuesta de mejora'" width="max-w-4xl">
+    <div>
+        <x-glass-modal
+            :title="$editingSuggestionId ? 'Editar propuesta de mejora' : 'Nueva propuesta de mejora'"
+            width="max-w-4xl"
+            open-property="showFormModal"
+        >
             <form id="improvement-suggestion-form" wire:submit="save" class="space-y-6" novalidate>
                 {{-- 1. Contexto de la propuesta --}}
                 <section>
@@ -930,7 +906,7 @@
                 <x-glass-button
                     variant="ghost"
                     type="button"
-                    @click="open = false"
+                    wire:click="$set('showFormModal', false)"
                     wire:loading.attr="disabled"
                     wire:target="save"
                 >

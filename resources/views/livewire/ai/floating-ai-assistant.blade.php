@@ -73,7 +73,7 @@
                         <label for="ai-floating-model" class="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[var(--color-glass-text-muted)]">
                             Modelo IA
                         </label>
-                        @if($models !== [] || true)
+                        @if($models !== [])
                             <div
                                 x-data="{
                                     open: false,
@@ -92,11 +92,10 @@
                                         this.search = '';
                                         this.filteredModels = this.models;
                                         this.open = false;
-                                        $wire.set('model', model, false);
+                                        $wire.set('model', model, true);
                                     },
                                 }"
                                 x-init="
-                                    $watch('search', () => filterModels());
                                     $watch(() => $wire.models, (newModels) => {
                                         models = Array.isArray(newModels) ? newModels : [];
                                         filteredModels = models;
@@ -110,11 +109,10 @@
                                         }
                                     });
                                 "
-                                @keydown.escape="open = false"
+                                @keydown.escape.stop="open = false"
                                 @click.outside="open = false"
                                 class="relative"
                             >
-                                <!-- Trigger del select -->
                                 <button
                                     id="ai-floating-model"
                                     type="button"
@@ -128,19 +126,18 @@
                                     "
                                     :aria-expanded="open"
                                     aria-haspopup="listbox"
-                                    class="w-full rounded-lg border bg-white/70 px-2.5 py-2.5 text-xs text-[var(--color-glass-text)] focus:outline-none cursor-pointer flex items-center justify-between transition-colors"
+                                    class="flex w-full items-center justify-between rounded-lg border bg-white/70 px-2.5 py-2.5 text-xs text-[var(--color-glass-text)] transition-colors focus:outline-none"
                                     x-bind:class="{
                                         'border-[var(--color-glass-primary)]': open,
                                         'border-[var(--color-glass-border)]': !open,
                                     }"
                                 >
                                     <span x-text="selected === '' ? 'Seleccionar modelo' : selected" class="truncate"></span>
-                                    <svg class="w-4 h-4 text-[var(--color-glass-text-muted)]" x-bind:class="{'rotate-180': open}" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <svg class="h-4 w-4 shrink-0 text-[var(--color-glass-text-muted)]" x-bind:class="{'rotate-180': open}" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
                                     </svg>
                                 </button>
 
-                                <!-- Dropdown con buscador integrado -->
                                 <div
                                     x-show="open"
                                     role="listbox"
@@ -151,40 +148,39 @@
                                     x-transition:leave-start="opacity-100 translate-y-0"
                                     x-transition:leave-end="opacity-0 translate-y-1"
                                     @click.stop
-                                    class="absolute z-50 w-full mt-1 rounded-lg border border-[var(--color-glass-border)] bg-white shadow-[var(--color-glass-shadow-hover)] max-h-64 overflow-hidden flex flex-col"
+                                    class="absolute z-50 mt-1 flex max-h-64 w-full flex-col overflow-hidden rounded-lg border border-[var(--color-glass-border)] bg-white shadow-[var(--color-glass-shadow-hover)]"
                                 >
-                                    <!-- Buscador dentro del dropdown -->
-                                    <div class="p-2 border-b border-[var(--color-glass-border)]/50">
+                                    <div class="border-b border-[var(--color-glass-border)]/50 p-2">
                                         <div class="relative">
-                                            <svg class="w-4 h-4 absolute left-2.5 top-2.5 text-[var(--color-glass-text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <svg class="absolute left-2.5 top-2.5 h-4 w-4 text-[var(--color-glass-text-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                                             </svg>
                                             <input
                                                 x-ref="modelSearch"
                                                 type="text"
                                                 x-model="search"
-                                                placeholder="Buscar modelo..."
+                                                @input="filterModels()"
                                                 @keydown.enter.prevent="if (filteredModels.length > 0) selectModel(filteredModels[0])"
-                                                class="w-full pl-9 pr-3 py-1.5 text-xs border-none focus:outline-none bg-transparent text-[var(--color-glass-text)] placeholder-[var(--color-glass-text-muted)]"
+                                                placeholder="Buscar modelo..."
+                                                class="w-full border-none bg-transparent py-1.5 pl-9 pr-3 text-xs text-[var(--color-glass-text)] placeholder-[var(--color-glass-text-muted)] focus:outline-none"
                                             />
                                         </div>
                                     </div>
 
-                                    <!-- Opciones filtradas -->
-                                    <div class="overflow-y-auto max-h-52">
-                                        <template x-for="m in filteredModels" :key="m">
+                                    <div class="max-h-52 overflow-y-auto">
+                                        <template x-for="availableModel in filteredModels" :key="availableModel">
                                             <div
                                                 role="option"
-                                                @click.stop="selectModel(m)"
-                                                x-text="m"
-                                                class="px-3 py-2 text-xs cursor-pointer hover:bg-[var(--color-glass-primary)]/10 text-[var(--color-glass-text)] transition-colors"
+                                                @click.stop="selectModel(availableModel)"
+                                                x-text="availableModel"
+                                                class="cursor-pointer px-3 py-2 text-xs text-[var(--color-glass-text)] transition-colors hover:bg-[var(--color-glass-primary)]/10"
                                                 x-bind:class="{
-                                                    'bg-[var(--color-glass-primary)]/20 text-[var(--color-glass-primary)] font-medium': m === selected,
+                                                    'bg-[var(--color-glass-primary)]/20 text-[var(--color-glass-primary)] font-medium': availableModel === selected,
                                                 }"
                                             ></div>
                                         </template>
                                         <template x-if="filteredModels.length === 0">
-                                            <div class="px-3 py-2 text-xs text-[var(--color-glass-text-muted)] italic">No se encontraron modelos</div>
+                                            <div class="px-3 py-2 text-xs italic text-[var(--color-glass-text-muted)]">No se encontraron modelos</div>
                                         </template>
                                     </div>
                                 </div>

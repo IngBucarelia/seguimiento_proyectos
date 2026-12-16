@@ -192,6 +192,12 @@
                                 [{{ $task->project->code }}] {{ $task->project->name }}
                             </span>
                         @endif
+                        @if($task->linked_requirement)
+                            <span class="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-300">
+                                <span>{{ $task->linked_requirement['code'] }}</span>
+                                <span class="truncate">{{ $task->linked_requirement['name'] ?? $task->linked_requirement['type_label'] }}</span>
+                            </span>
+                        @endif
                     </div>
                     
                     {{-- Menú de acciones --}}
@@ -392,6 +398,46 @@
                             @enderror
                         </div>
 
+                        {{-- Requisito ERS --}}
+                        <div>
+                            <label for="task-requirement" class="{{ $labelClass }}">
+                                Requisito asociado
+                                <span class="font-normal text-[var(--color-glass-text-muted)]">(opcional)</span>
+                            </label>
+                            <select
+                                id="task-requirement"
+                                wire:key="task-requirement-{{ $projectId ?: 'none' }}"
+                                wire:model="requirementReference"
+                                @disabled($projectId === '' || $requirementGroups === [])
+                                class="{{ $inputClass }} {{ $errors->has('requirementReference') ? $inputError : $inputNormal }} disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                                <option value="">Solo asociar al proyecto</option>
+                                @foreach($requirementGroups as $group)
+                                    <optgroup label="{{ $group['label'] }}">
+                                        @foreach($group['options'] as $option)
+                                            <option value="{{ $option['value'] }}">{{ $option['label'] }}</option>
+                                        @endforeach
+                                    </optgroup>
+                                @endforeach
+                            </select>
+                            @if($projectId === '')
+                                <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
+                                    Selecciona primero un proyecto para consultar sus requisitos.
+                                </p>
+                            @elseif($requirementGroups === [])
+                                <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
+                                    Este proyecto no tiene requisitos funcionales o no funcionales disponibles. Puedes continuar asociando la tarea únicamente al proyecto.
+                                </p>
+                            @else
+                                <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
+                                    Selecciona un requisito funcional o no funcional del ERS, o deja la tarea asociada solo al proyecto.
+                                </p>
+                            @endif
+                            @error('requirementReference')
+                                <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                            @enderror
+                        </div>
+
                         {{-- Código --}}
                         <div>
                             <label for="task-code" class="{{ $labelClass }}">
@@ -579,6 +625,37 @@
                                       style="background-color: {{ $viewingTask->project->color }}">
                                     [{{ $viewingTask->project->code }}] {{ $viewingTask->project->name }}
                                 </span>
+                            </div>
+                        @endif
+
+                        @if($viewingTask->linked_requirement)
+                            <div>
+                                <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
+                                    Requisito asociado
+                                </p>
+                                <div class="rounded-xl border border-violet-200 bg-violet-50/70 p-3 dark:border-violet-800 dark:bg-violet-950/30">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="rounded-md bg-violet-100 px-2 py-1 font-mono text-xs font-bold text-violet-700 dark:bg-violet-900/60 dark:text-violet-200">
+                                            {{ $viewingTask->linked_requirement['code'] }}
+                                        </span>
+                                        <x-glass-badge variant="primary">
+                                            {{ $viewingTask->linked_requirement['type_label'] }}
+                                        </x-glass-badge>
+                                        <span class="text-xs text-glass-500 dark:text-glass-400">
+                                            {{ $viewingTask->linked_requirement['spec_code'] }} · {{ $viewingTask->linked_requirement['spec_version'] }}
+                                        </span>
+                                    </div>
+                                    @if($viewingTask->linked_requirement['name'])
+                                        <p class="mt-2 text-sm font-semibold text-glass-800 dark:text-glass-100">
+                                            {{ $viewingTask->linked_requirement['name'] }}
+                                        </p>
+                                    @endif
+                                    @if($viewingTask->linked_requirement['description'])
+                                        <p class="mt-1 text-sm leading-relaxed text-glass-600 dark:text-glass-400">
+                                            {{ $viewingTask->linked_requirement['description'] }}
+                                        </p>
+                                    @endif
+                                </div>
                             </div>
                         @endif
 

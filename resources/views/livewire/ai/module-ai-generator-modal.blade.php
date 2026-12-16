@@ -4,8 +4,8 @@
     $inputError = 'border-[var(--color-glass-danger)] focus:border-[var(--color-glass-danger)] focus:ring-[var(--color-glass-danger)]';
 @endphp
 
-<div x-data="{ open: $wire.entangle('showModal').live }" wire:key="module-ai-generator-{{ $module }}">
-    <x-glass-modal :title="'✨ Generar con IA · '.$moduleLabel" width="max-w-2xl">
+<div wire:key="module-ai-generator-{{ $module }}">
+    <x-glass-modal :title="'✨ Generar con IA · '.$moduleLabel" width="max-w-2xl" open-property="showModal">
         <div class="space-y-4">
             {{-- Ayuda --}}
             <div class="rounded-2xl border border-[var(--color-glass-primary)]/25 bg-[var(--color-glass-primary)]/[0.06] px-4 py-3">

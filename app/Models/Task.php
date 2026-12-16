@@ -35,6 +35,10 @@ class Task extends Model
 
     public const STATUS_COMPLETED = self::STATUS_DONE;
 
+    public const REQUIREMENT_TYPE_FUNCTIONAL = 'functional';
+
+    public const REQUIREMENT_TYPE_NON_FUNCTIONAL = 'non_functional';
+
     /**
      * The attributes that are mass assignable.
      *
@@ -42,6 +46,9 @@ class Task extends Model
      */
     protected $fillable = [
         'project_id',
+        'requirement_spec_id',
+        'requirement_type',
+        'requirement_code',
         'code',
         'title',
         'description',
@@ -119,6 +126,19 @@ class Task extends Model
     }
 
     /**
+     * Available requirement types with their Spanish labels.
+     *
+     * @return array<string, string>
+     */
+    public static function requirementTypes(): array
+    {
+        return [
+            self::REQUIREMENT_TYPE_FUNCTIONAL => 'Funcional',
+            self::REQUIREMENT_TYPE_NON_FUNCTIONAL => 'No funcional',
+        ];
+    }
+
+    /**
      * Scope a query to search tasks by code, title or description.
      */
     #[Scope]
@@ -192,6 +212,16 @@ class Task extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /**
+     * The ERS document that owns the linked requirement.
+     *
+     * @return BelongsTo<SoftwareRequirementSpec, $this>
+     */
+    public function requirementSpec(): BelongsTo
+    {
+        return $this->belongsTo(SoftwareRequirementSpec::class);
     }
 
     /**
@@ -312,6 +342,59 @@ class Task extends Model
                 default => 'neutral',
             }
         );
+    }
+
+    /**
+     * Details of the optional ERS requirement linked to this task.
+     *
+     * @return Attribute<array{code: string, type: string, type_label: string, name: ?string, description: ?string, priority: ?string, spec_code: string, spec_version: string}|null, never>
+     */
+    protected function linkedRequirement(): Attribute
+    {
+        return Attribute::get(function (): ?array {
+            if (
+                $this->requirement_spec_id === null
+                || ! array_key_exists((string) $this->requirement_type, self::requirementTypes())
+                || blank($this->requirement_code)
+            ) {
+                return null;
+            }
+
+            $spec = $this->requirementSpec;
+
+            if ($spec === null) {
+                return null;
+            }
+
+            $field = $this->requirement_type === self::REQUIREMENT_TYPE_FUNCTIONAL
+                ? 'functional_requirements'
+                : 'non_functional_requirements';
+            $rows = is_array($spec->{$field}) ? $spec->{$field} : [];
+            $row = collect($rows)->first(
+                fn (mixed $candidate): bool => is_array($candidate)
+                    && strcasecmp(
+                        trim((string) ($candidate['code'] ?? '')),
+                        (string) $this->requirement_code,
+                    ) === 0,
+            );
+
+            return [
+                'code' => (string) $this->requirement_code,
+                'type' => (string) $this->requirement_type,
+                'type_label' => self::requirementTypes()[(string) $this->requirement_type],
+                'name' => is_array($row) && filled($row['name'] ?? null)
+                    ? (string) $row['name']
+                    : null,
+                'description' => is_array($row) && filled($row['description'] ?? null)
+                    ? (string) $row['description']
+                    : null,
+                'priority' => is_array($row) && filled($row['priority'] ?? null)
+                    ? (string) $row['priority']
+                    : null,
+                'spec_code' => $spec->code,
+                'spec_version' => $spec->version,
+            ];
+        });
     }
 
     /**
