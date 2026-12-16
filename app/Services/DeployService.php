@@ -652,6 +652,7 @@ class DeployService
 
         return array_values(array_unique([
             ...$paths,
+            'C:\\Users\\ingdesarrollo\\AppData\\Local\\Programs\\Git\\cmd\\git.exe',
             'C:\\Program Files\\Git\\cmd\\git.exe',
             'C:\\Program Files (x86)\\Git\\cmd\\git.exe',
         ]));
