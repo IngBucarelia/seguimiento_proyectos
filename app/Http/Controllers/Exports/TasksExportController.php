@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Exports;
 use App\Http\Controllers\Controller;
 use App\Models\Task;
 use App\Support\CsvExporter;
+use App\Support\RecordVisibility;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -42,7 +43,7 @@ class TasksExportController extends Controller
         $statusFilter = trim((string) ($validated['status'] ?? 'all'));
         $priorityFilter = trim((string) ($validated['priority'] ?? 'all'));
 
-        $tasks = Task::query()
+        $tasks = RecordVisibility::apply(Task::query())
             ->with('project:id,code,name')
             ->when($search !== '', fn (Builder $query) => $query->search($search))
             ->when($projectFilter !== 'all', fn (Builder $query) => $query->byProject($projectFilter))

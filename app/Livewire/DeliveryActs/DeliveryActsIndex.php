@@ -6,6 +6,7 @@ namespace App\Livewire\DeliveryActs;
 
 use App\Models\DeliveryAct;
 use App\Models\Project;
+use App\Support\RecordVisibility;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -404,7 +405,7 @@ class DeliveryActsIndex extends Component
         $projectFilter = trim($this->projectFilter) !== '' ? trim($this->projectFilter) : 'all';
         $statusFilter = trim($this->statusFilter) !== '' ? trim($this->statusFilter) : 'all';
 
-        $acts = DeliveryAct::query()
+        $acts = RecordVisibility::apply(DeliveryAct::query())
             ->with(['project:id,code,name,color', 'creator:id,name'])
             ->when($searchTerm !== '', fn (Builder $query) => $query->search($searchTerm))
             ->when($projectFilter !== 'all', fn (Builder $query) => $query->byProject($projectFilter))
@@ -413,11 +414,11 @@ class DeliveryActsIndex extends Component
             ->orderByDesc('id')
             ->paginate(10);
 
-        $projects = Project::query()
+        $projects = RecordVisibility::apply(Project::query())
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'color']);
 
-        $statusCounts = DeliveryAct::query()
+        $statusCounts = RecordVisibility::apply(DeliveryAct::query())
             ->selectRaw('status, COUNT(*) as aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status');
@@ -430,7 +431,7 @@ class DeliveryActsIndex extends Component
         ];
 
         $viewingAct = $this->viewingActId !== null
-            ? DeliveryAct::query()
+            ? RecordVisibility::apply(DeliveryAct::query())
                 ->with(['project:id,code,name,color', 'creator:id,name'])
                 ->find($this->viewingActId)
             : null;
@@ -465,7 +466,9 @@ class DeliveryActsIndex extends Component
             'projectId' => [
                 'required',
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
             'title' => ['required', 'string', 'max:180'],
             'deliveryDate' => ['required', 'date_format:Y-m-d'],

@@ -11,42 +11,32 @@ class ImprovementSuggestionPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $this->isAdmin($user) || $this->canSubmitImprovements($user);
+        return $this->canUseModule($user);
     }
 
     public function view(User $user, ImprovementSuggestion $improvementSuggestion): bool
     {
-        return $this->isAdmin($user)
-            || ($this->canSubmitImprovements($user) && $this->isOwnSuggestion($user, $improvementSuggestion));
+        return $this->canAccess($user, $improvementSuggestion);
     }
 
     public function create(User $user): bool
     {
-        return $this->isAdmin($user) || $this->canSubmitImprovements($user);
+        return $this->canUseModule($user);
     }
 
     public function update(User $user, ImprovementSuggestion $improvementSuggestion): bool
     {
-        if ($this->isAdmin($user)) {
-            return true;
-        }
-
-        return $this->canSubmitImprovements($user)
-            && $this->isOwnSuggestion($user, $improvementSuggestion)
-            && in_array($improvementSuggestion->status, [
-                ImprovementSuggestion::STATUS_PENDING,
-                ImprovementSuggestion::STATUS_UNDER_REVIEW,
-            ], true);
+        return $this->canAccess($user, $improvementSuggestion);
     }
 
     public function review(User $user, ImprovementSuggestion $improvementSuggestion): bool
     {
-        return $this->isAdmin($user);
+        return $this->canAccess($user, $improvementSuggestion);
     }
 
     public function convertToTask(User $user, ImprovementSuggestion $improvementSuggestion): bool
     {
-        return $this->isAdmin($user);
+        return $this->canAccess($user, $improvementSuggestion);
     }
 
     public function convert(User $user, ImprovementSuggestion $improvementSuggestion): bool
@@ -56,22 +46,22 @@ class ImprovementSuggestionPolicy
 
     public function delete(User $user, ImprovementSuggestion $improvementSuggestion): bool
     {
-        return $this->isAdmin($user);
+        return $this->canAccess($user, $improvementSuggestion);
     }
 
     public function deleteAny(User $user): bool
     {
-        return $this->isAdmin($user);
+        return $this->canUseModule($user);
     }
 
     public function restore(User $user, ImprovementSuggestion $improvementSuggestion): bool
     {
-        return $this->isAdmin($user);
+        return $this->canAccess($user, $improvementSuggestion);
     }
 
     public function forceDelete(User $user, ImprovementSuggestion $improvementSuggestion): bool
     {
-        return $this->isAdmin($user);
+        return $this->canAccess($user, $improvementSuggestion);
     }
 
     private function isAdmin(User $user): bool
@@ -79,17 +69,15 @@ class ImprovementSuggestionPolicy
         return $user->hasRole('admin');
     }
 
-    /**
-     * Future collaborator flow gate: requires both the role and the reserved permission.
-     */
-    private function canSubmitImprovements(User $user): bool
+    private function canUseModule(User $user): bool
     {
-        return $user->hasRole('colaborador')
-            && $user->checkPermissionTo('submit_improvement_suggestions');
+        return $user->hasAnyRole(['admin', 'colaborador']);
     }
 
-    private function isOwnSuggestion(User $user, ImprovementSuggestion $improvementSuggestion): bool
+    private function canAccess(User $user, ImprovementSuggestion $improvementSuggestion): bool
     {
-        return (int) $improvementSuggestion->user_id === (int) $user->id;
+        return $this->isAdmin($user)
+            || ($user->hasRole('colaborador')
+                && (int) $improvementSuggestion->user_id === (int) $user->id);
     }
 }

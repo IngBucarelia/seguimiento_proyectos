@@ -86,7 +86,7 @@
                 </li>
 
                 {{-- Proyectos --}}
-                @if(auth()->user()?->hasRole('admin'))
+                @if(auth()->user()?->hasAnyRole(['admin', 'colaborador']))
                     <li>
                         <a href="{{ route('projects.index') }}"
                            class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 border {{ request()->routeIs('projects.*') ? 'bg-[var(--color-glass-primary)]/10 text-[var(--color-glass-primary)] border-[var(--color-glass-primary)]/20 shadow-sm' : 'text-[var(--color-glass-text-muted)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--color-glass-text)] border-transparent' }}">
@@ -97,7 +97,7 @@
                 @endif
 
                 {{-- Requisitos ERS --}}
-                @if(auth()->user()?->hasRole('admin'))
+                @if(auth()->user()?->hasAnyRole(['admin', 'colaborador']))
                     <li>
                         <a href="{{ route('requirements-specs.index') }}"
                            class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 border {{ request()->routeIs('requirements-specs.*') ? 'bg-[var(--color-glass-primary)]/10 text-[var(--color-glass-primary)] border-[var(--color-glass-primary)]/20 shadow-sm' : 'text-[var(--color-glass-text-muted)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--color-glass-text)] border-transparent' }}">
@@ -117,13 +117,13 @@
                 ] as $key => $label)
                     <li>
                         @php
-                            $isAdmin = auth()->user()?->hasRole('admin');
+                            $canAccessModules = auth()->user()?->hasAnyRole(['admin', 'colaborador']);
                             $implementedModule = match ($key) {
-                                'tareas' => $isAdmin ? ['route' => 'tasks.index', 'active' => request()->routeIs('tasks.*')] : null,
-                                'seguimiento' => $isAdmin ? ['route' => 'daily-logs.index', 'active' => request()->routeIs('daily-logs.*')] : null,
-                                'actas_reunion' => $isAdmin ? ['route' => 'meeting-minutes.index', 'active' => request()->routeIs('meeting-minutes.*')] : null,
-                                'actas_entrega' => $isAdmin ? ['route' => 'delivery-acts.index', 'active' => request()->routeIs('delivery-acts.*')] : null,
-                                'mejoras' => $isAdmin ? ['route' => 'improvement-suggestions.index', 'active' => request()->routeIs('improvement-suggestions.*')] : null,
+                                'tareas' => $canAccessModules ? ['route' => 'tasks.index', 'active' => request()->routeIs('tasks.*')] : null,
+                                'seguimiento' => $canAccessModules ? ['route' => 'daily-logs.index', 'active' => request()->routeIs('daily-logs.*')] : null,
+                                'actas_reunion' => $canAccessModules ? ['route' => 'meeting-minutes.index', 'active' => request()->routeIs('meeting-minutes.*')] : null,
+                                'actas_entrega' => $canAccessModules ? ['route' => 'delivery-acts.index', 'active' => request()->routeIs('delivery-acts.*')] : null,
+                                'mejoras' => $canAccessModules ? ['route' => 'improvement-suggestions.index', 'active' => request()->routeIs('improvement-suggestions.*')] : null,
                                 default => null,
                             };
                         @endphp
@@ -175,7 +175,7 @@
         @yield('content')
     </main>
 
-    @if(auth()->user()?->hasRole('admin'))
+    @if(auth()->user()?->hasAnyRole(['admin', 'colaborador']))
         <livewire:ai.floating-ai-assistant />
     @endif
 

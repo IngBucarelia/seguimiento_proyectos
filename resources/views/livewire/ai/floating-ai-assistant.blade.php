@@ -1,8 +1,8 @@
 @php
-    $isAdmin = auth()->user()?->hasRole('admin') ?? false;
+    $canUseAi = auth()->user()?->hasAnyRole(['admin', 'colaborador']) ?? false;
 @endphp
 
-@if($isAdmin)
+@if($canUseAi)
 <div
     class="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3"
     x-data="{

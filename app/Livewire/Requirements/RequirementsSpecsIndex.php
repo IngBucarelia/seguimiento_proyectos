@@ -7,6 +7,7 @@ namespace App\Livewire\Requirements;
 use App\Models\MeetingMinute;
 use App\Models\Project;
 use App\Models\SoftwareRequirementSpec;
+use App\Support\RecordVisibility;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -138,7 +139,7 @@ class RequirementsSpecsIndex extends Component
             return;
         }
 
-        $minute = MeetingMinute::query()->find((int) $value);
+        $minute = RecordVisibility::apply(MeetingMinute::query())->find((int) $value);
 
         if ($minute !== null) {
             $this->sourceDocumentLabel = Str::limit(
@@ -564,7 +565,7 @@ class RequirementsSpecsIndex extends Component
             ? trim($this->statusFilter)
             : 'all';
 
-        $specs = SoftwareRequirementSpec::query()
+        $specs = RecordVisibility::apply(SoftwareRequirementSpec::query())
             ->with([
                 'project:id,code,name,color',
                 'sourceMeetingMinute:id,code,title,meeting_date',
@@ -577,21 +578,21 @@ class RequirementsSpecsIndex extends Component
             ->orderByDesc('id')
             ->paginate(10);
 
-        $projects = Project::query()
+        $projects = RecordVisibility::apply(Project::query())
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'color']);
 
-        $meetingMinutes = MeetingMinute::query()
+        $meetingMinutes = RecordVisibility::apply(MeetingMinute::query())
             ->orderByDesc('meeting_date')
             ->orderByDesc('id')
             ->get(['id', 'code', 'title', 'meeting_date', 'project_id']);
 
-        $statusCounts = SoftwareRequirementSpec::query()
+        $statusCounts = RecordVisibility::apply(SoftwareRequirementSpec::query())
             ->selectRaw('status, COUNT(*) as aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status');
 
-        $totalFunctional = (int) SoftwareRequirementSpec::query()
+        $totalFunctional = (int) RecordVisibility::apply(SoftwareRequirementSpec::query())
             ->get(['functional_requirements'])
             ->sum(static fn (SoftwareRequirementSpec $spec): int => is_array($spec->functional_requirements)
                 ? count($spec->functional_requirements)
@@ -606,7 +607,7 @@ class RequirementsSpecsIndex extends Component
         ];
 
         $viewingSpec = $this->viewingSpecId !== null
-            ? SoftwareRequirementSpec::query()
+            ? RecordVisibility::apply(SoftwareRequirementSpec::query())
                 ->with([
                     'project:id,code,name,color',
                     'sourceMeetingMinute:id,code,title,meeting_date',
@@ -649,12 +650,16 @@ class RequirementsSpecsIndex extends Component
             'projectId' => [
                 'required',
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
             'sourceMeetingMinuteId' => [
                 'nullable',
                 'integer',
-                Rule::exists('meeting_minutes', 'id')->whereNull('deleted_at'),
+                Rule::exists('meeting_minutes', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
             'title' => ['required', 'string', 'max:200'],
             'subtitle' => ['nullable', 'string', 'max:220'],

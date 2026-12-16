@@ -8,6 +8,7 @@ use App\Models\DailyLog;
 use App\Models\DailyLogItem;
 use App\Models\Project;
 use App\Models\Task;
+use App\Support\RecordVisibility;
 use Closure;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Carbon;
@@ -497,12 +498,16 @@ class DailyLogsIndex extends Component
             $rules['items.*.project_id'] = [
                 'nullable',
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ];
             $rules['items.*.task_id'] = [
                 'nullable',
                 'integer',
-                Rule::exists('tasks', 'id'),
+                Rule::exists('tasks', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ];
             $rules['items.*.start_time'] = ['nullable', 'date_format:H:i'];
             $rules['items.*.end_time'] = [
@@ -640,16 +645,16 @@ class DailyLogsIndex extends Component
         $averageHours = $workedDays > 0 ? round($totalHours / $workedDays, 2) : 0.0;
 
         $viewingLog = $this->viewingLogId !== null
-            ? DailyLog::query()
+            ? RecordVisibility::apply(DailyLog::query(), 'user_id')
                 ->with(['items.project', 'items.task', 'user'])
                 ->find($this->viewingLogId)
             : null;
 
-        $projects = Project::query()
+        $projects = RecordVisibility::apply(Project::query())
             ->orderBy('name')
             ->get(['id', 'code', 'name']);
 
-        $tasks = Task::query()
+        $tasks = RecordVisibility::apply(Task::query())
             ->with('project:id,code,name')
             ->orderBy('code')
             ->get(['id', 'project_id', 'code', 'title']);

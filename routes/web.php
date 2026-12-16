@@ -37,9 +37,9 @@ Route::get('/', function () {
 });
 
 /*--------------------------------------------------------------------------
-| Proyectos, Tareas y Seguimiento (acceso exclusivo para administradores)
+| Proyectos, Tareas y Seguimiento (administradores y colaboradores)
 |--------------------------------------------------------------------------*/
-Route::middleware(['auth', 'role:admin'])->group(function () {
+Route::middleware(['auth', 'role:admin|colaborador'])->group(function () {
     Route::get('/projects', ProjectsIndex::class)->name('projects.index');
     Route::get('/tasks', TasksIndex::class)->name('tasks.index');
     Route::get('/daily-logs', DailyLogsIndex::class)->name('daily-logs.index');

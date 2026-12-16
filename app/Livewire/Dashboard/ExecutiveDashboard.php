@@ -12,7 +12,9 @@ use App\Models\MeetingMinute;
 use App\Models\Project;
 use App\Models\SoftwareRequirementSpec;
 use App\Models\Task;
+use App\Support\RecordVisibility;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Livewire\Component;
 
@@ -26,26 +28,46 @@ class ExecutiveDashboard extends Component
         $monthStart = $today->copy()->startOfMonth();
         $monthEnd = $today->copy()->endOfMonth();
 
-        $projectsBreakdown = Project::query()
+        $projectsBreakdown = RecordVisibility::apply(Project::query())
             ->withCount([
-                'tasks as total_tasks_count',
-                'tasks as open_tasks_count' => fn ($query) => $query->where('status', '!=', Task::STATUS_COMPLETED),
-                'tasks as completed_tasks_count' => fn ($query) => $query->where('status', Task::STATUS_COMPLETED),
-                'improvementSuggestions as improvement_suggestions_count',
-                'improvementSuggestions as pending_suggestions_count' => fn ($query) => $query->whereIn('status', [
+                'tasks as total_tasks_count' => fn (Builder $query) => RecordVisibility::apply($query),
+                'tasks as open_tasks_count' => fn (Builder $query) => RecordVisibility::apply($query)
+                    ->where('status', '!=', Task::STATUS_COMPLETED),
+                'tasks as completed_tasks_count' => fn (Builder $query) => RecordVisibility::apply($query)
+                    ->where('status', Task::STATUS_COMPLETED),
+                'improvementSuggestions as improvement_suggestions_count' => fn (Builder $query) => RecordVisibility::apply(
+                    $query,
+                    'user_id',
+                ),
+                'improvementSuggestions as pending_suggestions_count' => fn (Builder $query) => RecordVisibility::apply(
+                    $query,
+                    'user_id',
+                )->whereIn('status', [
                     ImprovementSuggestion::STATUS_PENDING,
                     ImprovementSuggestion::STATUS_UNDER_REVIEW,
                 ]),
-                'requirementSpecs as requirement_specs_count',
+                'requirementSpecs as requirement_specs_count' => fn (Builder $query) => RecordVisibility::apply($query),
             ])
-            ->withSum('dailyLogItems as total_minutes', 'minutes')
+            ->withSum(
+                [
+                    'dailyLogItems as total_minutes' => fn (Builder $query) => $query
+                        ->whereHas(
+                            'dailyLog',
+                            fn (Builder $dailyLogQuery) => RecordVisibility::apply(
+                                $dailyLogQuery,
+                                'user_id',
+                            ),
+                        ),
+                ],
+                'minutes',
+            )
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'status', 'color']);
 
         $totalProjects = $projectsBreakdown->count();
         $activeProjects = $projectsBreakdown->where('status', Project::STATUS_ACTIVE)->count();
 
-        $taskCounts = Task::query()
+        $taskCounts = RecordVisibility::apply(Task::query())
             ->selectRaw('status, COUNT(*) as aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status');
@@ -55,17 +77,23 @@ class ExecutiveDashboard extends Component
         $openTasks = $totalTasks - $completedTasks;
         $taskProgress = $totalTasks > 0 ? round(($completedTasks / $totalTasks) * 100, 1) : 0.0;
 
-        $weekMinutes = (int) DailyLogItem::query()
+        $weekMinutes = (int) RecordVisibility::apply(
+            DailyLogItem::query(),
+            'daily_logs.user_id',
+        )
             ->join('daily_logs', 'daily_logs.id', '=', 'daily_log_items.daily_log_id')
             ->whereBetween('daily_logs.date', [$weekStart->toDateString(), $weekEnd->toDateString()])
             ->sum('daily_log_items.minutes');
 
-        $monthMinutes = (int) DailyLogItem::query()
+        $monthMinutes = (int) RecordVisibility::apply(
+            DailyLogItem::query(),
+            'daily_logs.user_id',
+        )
             ->join('daily_logs', 'daily_logs.id', '=', 'daily_log_items.daily_log_id')
             ->whereBetween('daily_logs.date', [$monthStart->toDateString(), $monthEnd->toDateString()])
             ->sum('daily_log_items.minutes');
 
-        $activeDaysMonth = DailyLog::query()
+        $activeDaysMonth = RecordVisibility::apply(DailyLog::query(), 'user_id')
             ->whereBetween('date', [$monthStart->toDateString(), $monthEnd->toDateString()])
             ->where('is_non_working_day', false)
             ->distinct()
@@ -77,7 +105,10 @@ class ExecutiveDashboard extends Component
             ? round(($monthMinutes / 60) / $activeDaysMonth, 2)
             : 0.0;
 
-        $weekMinutesByDate = DailyLogItem::query()
+        $weekMinutesByDate = RecordVisibility::apply(
+            DailyLogItem::query(),
+            'daily_logs.user_id',
+        )
             ->join('daily_logs', 'daily_logs.id', '=', 'daily_log_items.daily_log_id')
             ->whereBetween('daily_logs.date', [$weekStart->toDateString(), $weekEnd->toDateString()])
             ->selectRaw('daily_logs.date as log_date, SUM(daily_log_items.minutes) as total_minutes')
@@ -146,13 +177,13 @@ class ExecutiveDashboard extends Component
             return $project;
         });
 
-        $meetingMinutesCount = MeetingMinute::query()->count();
-        $deliveryActsCount = DeliveryAct::query()->count();
-        $acceptedDeliveryActsCount = DeliveryAct::query()
+        $meetingMinutesCount = RecordVisibility::apply(MeetingMinute::query())->count();
+        $deliveryActsCount = RecordVisibility::apply(DeliveryAct::query())->count();
+        $acceptedDeliveryActsCount = RecordVisibility::apply(DeliveryAct::query())
             ->where('status', DeliveryAct::STATUS_ACCEPTED)
             ->count();
 
-        $suggestionCounts = ImprovementSuggestion::query()
+        $suggestionCounts = RecordVisibility::apply(ImprovementSuggestion::query(), 'user_id')
             ->selectRaw('status, COUNT(*) as aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status');
@@ -163,21 +194,21 @@ class ExecutiveDashboard extends Component
         $convertedSuggestions = (int) ($suggestionCounts[ImprovementSuggestion::STATUS_CONVERTED] ?? 0);
         $totalSuggestions = (int) $suggestionCounts->sum();
 
-        $recentLogs = DailyLog::query()
+        $recentLogs = RecordVisibility::apply(DailyLog::query(), 'user_id')
             ->with(['user:id,name', 'items:id,daily_log_id,start_time,minutes'])
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->limit(5)
             ->get();
 
-        $recentMeetingMinutes = MeetingMinute::query()
+        $recentMeetingMinutes = RecordVisibility::apply(MeetingMinute::query())
             ->with('project:id,code,name,color')
             ->orderByDesc('meeting_date')
             ->orderByDesc('id')
             ->limit(4)
             ->get();
 
-        $recentDeliveryActs = DeliveryAct::query()
+        $recentDeliveryActs = RecordVisibility::apply(DeliveryAct::query())
             ->with('project:id,code,name,color')
             ->orderByDesc('delivery_date')
             ->orderByDesc('id')
@@ -211,15 +242,15 @@ class ExecutiveDashboard extends Component
             ->take(5)
             ->values();
 
-        $recentSuggestions = ImprovementSuggestion::query()
+        $recentSuggestions = RecordVisibility::apply(ImprovementSuggestion::query(), 'user_id')
             ->with(['project:id,code,name,color', 'author:id,name'])
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->limit(5)
             ->get();
 
-        $requirementSpecsCount = SoftwareRequirementSpec::query()->count();
-        $approvedRequirementSpecsCount = SoftwareRequirementSpec::query()
+        $requirementSpecsCount = RecordVisibility::apply(SoftwareRequirementSpec::query())->count();
+        $approvedRequirementSpecsCount = RecordVisibility::apply(SoftwareRequirementSpec::query())
             ->where('status', SoftwareRequirementSpec::STATUS_APPROVED)
             ->count();
 

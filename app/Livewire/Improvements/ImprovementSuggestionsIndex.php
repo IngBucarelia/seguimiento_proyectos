@@ -7,6 +7,7 @@ namespace App\Livewire\Improvements;
 use App\Models\ImprovementSuggestion;
 use App\Models\Project;
 use App\Models\Task;
+use App\Support\RecordVisibility;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -193,12 +194,6 @@ class ImprovementSuggestionsIndex extends Component
         $this->expectedBenefit = trim($this->expectedBenefit);
         $this->adminNotes = trim($this->adminNotes);
 
-        // Future collaborator safeguard: non-admin users cannot assign review outcomes.
-        if ($user !== null && ! $user->hasRole('admin')) {
-            $this->status = $editingSuggestion?->status ?? ImprovementSuggestion::STATUS_PENDING;
-            $this->adminNotes = (string) ($editingSuggestion?->admin_notes ?? '');
-        }
-
         $this->validate($this->rules(), $this->messages());
 
         $data = [
@@ -278,7 +273,9 @@ class ImprovementSuggestionsIndex extends Component
             'conversionProjectId' => [
                 'required',
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
         ], [
             'conversionProjectId.required' => 'Selecciona el proyecto para la nueva tarea.',
@@ -286,7 +283,8 @@ class ImprovementSuggestionsIndex extends Component
             'conversionProjectId.exists' => 'El proyecto seleccionado no existe o fue eliminado.',
         ]);
 
-        $project = Project::query()->findOrFail((int) $this->conversionProjectId);
+        $project = RecordVisibility::apply(Project::query())
+            ->findOrFail((int) $this->conversionProjectId);
 
         $task = DB::transaction(function () use ($suggestion, $project): Task {
             $taskDescription = trim((string) $suggestion->description);
@@ -302,6 +300,7 @@ class ImprovementSuggestionsIndex extends Component
                 'title' => Str::limit($suggestion->title, 180, ''),
                 'description' => $taskDescription !== '' ? $taskDescription : null,
                 'priority' => $suggestion->priority,
+                'created_by' => Auth::id(),
             ]);
 
             $suggestion->update([
@@ -387,7 +386,7 @@ class ImprovementSuggestionsIndex extends Component
         $statusFilter = trim($this->statusFilter) !== '' ? trim($this->statusFilter) : 'all';
         $priorityFilter = trim($this->priorityFilter) !== '' ? trim($this->priorityFilter) : 'all';
 
-        $suggestions = ImprovementSuggestion::query()
+        $suggestions = RecordVisibility::apply(ImprovementSuggestion::query(), 'user_id')
             ->with(['project:id,code,name,color', 'author:id,name', 'convertedTask:id,code,title'])
             ->when($searchTerm !== '', fn (Builder $query) => $query->search($searchTerm))
             ->when($projectFilter !== 'all', fn (Builder $query) => $query->byProject($projectFilter))
@@ -397,11 +396,11 @@ class ImprovementSuggestionsIndex extends Component
             ->orderByDesc('id')
             ->paginate(10);
 
-        $projects = Project::query()
+        $projects = RecordVisibility::apply(Project::query())
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'color']);
 
-        $statusCounts = ImprovementSuggestion::query()
+        $statusCounts = RecordVisibility::apply(ImprovementSuggestion::query(), 'user_id')
             ->selectRaw('status, COUNT(*) as aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status');
@@ -415,7 +414,7 @@ class ImprovementSuggestionsIndex extends Component
         ];
 
         $viewingSuggestion = $this->viewingSuggestionId !== null
-            ? ImprovementSuggestion::query()
+            ? RecordVisibility::apply(ImprovementSuggestion::query(), 'user_id')
                 ->with([
                     'project:id,code,name,color',
                     'author:id,name',
@@ -450,7 +449,9 @@ class ImprovementSuggestionsIndex extends Component
             'projectId' => [
                 'required',
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
             'title' => ['required', 'string', 'max:180'],
             'priority' => ['required', 'string', Rule::in(array_keys(ImprovementSuggestion::priorities()))],

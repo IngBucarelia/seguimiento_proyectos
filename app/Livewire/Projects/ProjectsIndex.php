@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Livewire\Projects;
 
 use App\Models\Project;
+use App\Support\RecordVisibility;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -326,7 +327,8 @@ class ProjectsIndex extends Component
             ? $this->statusFilter
             : 'all';
 
-        $projects = Project::query()
+        $projectsQuery = RecordVisibility::apply(Project::query());
+        $projects = $projectsQuery
             ->when($searchTerm !== '', fn (Builder $query) => $query->search($searchTerm))
             ->when($statusFilter !== 'all', fn (Builder $query) => $query->where('status', $statusFilter))
             ->latest('created_at')
@@ -334,16 +336,22 @@ class ProjectsIndex extends Component
             ->paginate(10);
 
         $stats = [
-            'total' => Project::query()->count(),
-            'active' => Project::query()->active()->count(),
-            'paused' => Project::query()->where('status', Project::STATUS_PAUSED)->count(),
-            'completed' => Project::query()->where('status', Project::STATUS_COMPLETED)->count(),
+            'total' => RecordVisibility::apply(Project::query())->count(),
+            'active' => RecordVisibility::apply(Project::query())->active()->count(),
+            'paused' => RecordVisibility::apply(Project::query())
+                ->where('status', Project::STATUS_PAUSED)
+                ->count(),
+            'completed' => RecordVisibility::apply(Project::query())
+                ->where('status', Project::STATUS_COMPLETED)
+                ->count(),
         ];
 
         $viewingProject = $this->viewingProjectId !== null
-            ? Project::query()
+            ? RecordVisibility::apply(Project::query())
                 ->with('creator:id,name')
-                ->withCount('requirementSpecs as requirement_specs_count')
+                ->withCount([
+                    'requirementSpecs as requirement_specs_count' => fn (Builder $query) => RecordVisibility::apply($query),
+                ])
                 ->find($this->viewingProjectId)
             : null;
 

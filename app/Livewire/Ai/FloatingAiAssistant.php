@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Services\AiClientService;
 use App\Services\AiModuleGeneratorService;
 use App\Services\DocumentContextExtractorService;
+use App\Support\RecordVisibility;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -88,7 +89,10 @@ class FloatingAiAssistant extends Component
 
     public function mount(): void
     {
-        if (! Auth::check() || ! Auth::user()?->hasRole('admin')) {
+        if (
+            ! Auth::check()
+            || ! Auth::user()?->hasAnyRole(['admin', 'colaborador'])
+        ) {
             return;
         }
 
@@ -219,7 +223,8 @@ class FloatingAiAssistant extends Component
                 return;
             }
 
-            $project = Project::query()->find((int) $this->projectId);
+            $project = RecordVisibility::apply(Project::query())
+                ->find((int) $this->projectId);
 
             if ($project === null) {
                 $this->projectId = '';
@@ -401,7 +406,8 @@ class FloatingAiAssistant extends Component
                 return;
             }
 
-            $project = Project::query()->find((int) $this->projectId);
+            $project = RecordVisibility::apply(Project::query())
+                ->find((int) $this->projectId);
 
             if ($project === null) {
                 $this->projectId = '';
@@ -487,10 +493,12 @@ class FloatingAiAssistant extends Component
 
     public function render(): View
     {
-        $isAdmin = Auth::user()?->hasRole('admin') ?? false;
+        $canUseAi = Auth::user()?->hasAnyRole(['admin', 'colaborador']) ?? false;
 
-        $projects = ($this->isOpen && $isAdmin)
-            ? Project::query()->orderBy('name')->get(['id', 'code', 'name'])
+        $projects = ($this->isOpen && $canUseAi)
+            ? RecordVisibility::apply(Project::query())
+                ->orderBy('name')
+                ->get(['id', 'code', 'name'])
             : collect();
 
         $previewRequiresProject = false;

@@ -12,6 +12,8 @@ use App\Models\MeetingMinute;
 use App\Models\Project;
 use App\Models\SoftwareRequirementSpec;
 use App\Services\CorporatePdfService;
+use App\Support\RecordVisibility;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
@@ -133,11 +135,19 @@ class DocumentPdfController extends Controller
 
         $project->load([
             'creator:id,name',
-            'tasks' => fn ($query) => $query->orderBy('code'),
-            'requirementSpecs' => fn ($query) => $query->orderByDesc('issue_date'),
-            'meetingMinutes' => fn ($query) => $query->orderByDesc('meeting_date'),
-            'deliveryActs' => fn ($query) => $query->orderByDesc('delivery_date'),
-            'improvementSuggestions' => fn ($query) => $query->orderByDesc('created_at'),
+            'tasks' => fn (Builder $query) => RecordVisibility::apply($query)->orderBy('code'),
+            'requirementSpecs' => fn (Builder $query) => RecordVisibility::apply($query)
+                ->orderByDesc('issue_date'),
+            'meetingMinutes' => fn (Builder $query) => RecordVisibility::apply($query)
+                ->orderByDesc('meeting_date'),
+            'deliveryActs' => fn (Builder $query) => RecordVisibility::apply($query)
+                ->orderByDesc('delivery_date'),
+            'improvementSuggestions' => fn (Builder $query) => RecordVisibility::apply($query, 'user_id')
+                ->orderByDesc('created_at'),
+            'dailyLogItems' => fn (Builder $query) => $query->whereHas(
+                'dailyLog',
+                fn (Builder $dailyLogQuery) => RecordVisibility::apply($dailyLogQuery, 'user_id'),
+            ),
             'dailyLogItems.dailyLog',
         ]);
 
@@ -171,13 +181,13 @@ class DocumentPdfController extends Controller
 
         $projectId = $request->query('project_id');
         $projectFilter = is_numeric($projectId)
-            ? Project::query()->find((int) $projectId)
+            ? RecordVisibility::apply(Project::query())->find((int) $projectId)
             : null;
 
         $search = $request->query('search');
         $search = is_string($search) ? trim($search) : '';
 
-        $suggestions = ImprovementSuggestion::query()
+        $suggestions = RecordVisibility::apply(ImprovementSuggestion::query(), 'user_id')
             ->with(['project:id,code,name', 'author:id,name', 'convertedTask:id,code,title'])
             ->when($search !== '', fn ($query) => $query->search($search))
             ->when($projectFilter !== null, fn ($query) => $query->where('project_id', $projectFilter->id))

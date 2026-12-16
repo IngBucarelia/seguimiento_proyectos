@@ -66,7 +66,7 @@
                     Propuestas de Mejora
                 </h1>
                 <p class="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--color-glass-text-muted)]">
-                    Administra propuestas de mejora de los proyectos y revisa su avance. La bandeja queda preparada para recibir propuestas de colaboradores cuando se habilite su flujo.
+                    Administra propuestas de mejora de los proyectos y revisa su avance. Los colaboradores solo pueden gestionar las propuestas registradas por ellos.
                 </p>
             </div>
 

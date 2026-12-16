@@ -7,6 +7,7 @@ namespace App\Livewire\MeetingMinutes;
 use App\Models\MeetingMinute;
 use App\Models\Project;
 use App\Models\Task;
+use App\Support\RecordVisibility;
 use Closure;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -443,7 +444,9 @@ class MeetingMinutesIndex extends Component
             'conversionProjectId' => [
                 'required',
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
         ], [
             'conversionProjectId.required' => 'Selecciona un proyecto para convertir el compromiso en tarea.',
@@ -473,13 +476,15 @@ class MeetingMinutesIndex extends Component
             return;
         }
 
-        $project = Project::query()->findOrFail((int) $this->conversionProjectId);
+        $project = RecordVisibility::apply(Project::query())
+            ->findOrFail((int) $this->conversionProjectId);
 
         $task = DB::transaction(function () use ($minute, $index, $actionItems, $project, $description): Task {
             $task = Task::query()->create([
                 'project_id' => $project->id,
                 'code' => $this->generateTaskCode($project),
                 'title' => Str::limit($description, 180, ''),
+                'created_by' => Auth::id(),
             ]);
 
             $actionItems[$index]['converted_task_id'] = $task->id;
@@ -565,7 +570,7 @@ class MeetingMinutesIndex extends Component
         $dateFrom = $this->normalizeDateInput($this->dateFrom);
         $dateTo = $this->normalizeDateInput($this->dateTo);
 
-        $minutes = MeetingMinute::query()
+        $minutes = RecordVisibility::apply(MeetingMinute::query())
             ->with(['project:id,code,name,color', 'creator:id,name'])
             ->when($searchTerm !== '', fn (Builder $query) => $query->search($searchTerm))
             ->when($projectFilter !== 'all', fn (Builder $query) => $query->byProject($projectFilter))
@@ -574,24 +579,26 @@ class MeetingMinutesIndex extends Component
             ->orderByDesc('id')
             ->paginate(10);
 
-        $projects = Project::query()
+        $projects = RecordVisibility::apply(Project::query())
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'color']);
 
         $stats = [
-            'total' => MeetingMinute::query()->count(),
-            'this_month' => MeetingMinute::query()->whereBetween('meeting_date', [
+            'total' => RecordVisibility::apply(MeetingMinute::query())->count(),
+            'this_month' => RecordVisibility::apply(MeetingMinute::query())->whereBetween('meeting_date', [
                 Carbon::today()->startOfMonth()->toDateString(),
                 Carbon::today()->endOfMonth()->toDateString(),
             ])->count(),
-            'action_items' => (int) MeetingMinute::query()->pluck('action_items')->sum(
+            'action_items' => (int) RecordVisibility::apply(MeetingMinute::query())->pluck('action_items')->sum(
                 fn (mixed $items): int => is_array($items) ? count($items) : 0,
             ),
-            'with_project' => MeetingMinute::query()->whereNotNull('project_id')->count(),
+            'with_project' => RecordVisibility::apply(MeetingMinute::query())
+                ->whereNotNull('project_id')
+                ->count(),
         ];
 
         $viewingMinute = $this->viewingMinuteId !== null
-            ? MeetingMinute::query()
+            ? RecordVisibility::apply(MeetingMinute::query())
                 ->with(['project:id,code,name,color', 'creator:id,name'])
                 ->find($this->viewingMinuteId)
             : null;
@@ -604,7 +611,10 @@ class MeetingMinutesIndex extends Component
             ->values();
 
         $convertedTasks = $convertedTaskIds->isNotEmpty()
-            ? Task::query()->whereIn('id', $convertedTaskIds)->get(['id', 'code', 'title'])->keyBy('id')
+            ? RecordVisibility::apply(Task::query())
+                ->whereIn('id', $convertedTaskIds)
+                ->get(['id', 'code', 'title'])
+                ->keyBy('id')
             : collect();
 
         $hasActiveFilters = $searchTerm !== ''
@@ -639,7 +649,9 @@ class MeetingMinutesIndex extends Component
             'projectId' => [
                 'nullable',
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
             'title' => ['required', 'string', 'max:180'],
             'meetingDate' => ['required', 'date_format:Y-m-d'],
@@ -665,7 +677,13 @@ class MeetingMinutesIndex extends Component
             'actionItems.*.description' => ['required', 'string', 'max:500'],
             'actionItems.*.responsible' => ['nullable', 'string', 'max:120'],
             'actionItems.*.due_date' => ['nullable', 'date_format:Y-m-d'],
-            'actionItems.*.converted_task_id' => ['nullable', 'integer', Rule::exists('tasks', 'id')],
+            'actionItems.*.converted_task_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('tasks', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
+            ],
             'agenda' => ['nullable', 'string', 'max:10000'],
             'notes' => ['nullable', 'string', 'max:20000'],
             'agreements' => ['nullable', 'string', 'max:20000'],

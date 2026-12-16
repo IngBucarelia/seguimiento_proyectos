@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Services\AiClientService;
 use App\Services\AiModuleGeneratorService;
 use App\Services\DocumentContextExtractorService;
+use App\Support\RecordVisibility;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Gate;
@@ -206,7 +207,9 @@ class ModuleAiGeneratorModal extends Component
         if (filled($this->projectId)) {
             $rules['projectId'] = [
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ];
         }
 
@@ -303,7 +306,9 @@ class ModuleAiGeneratorModal extends Component
     public function render(): View
     {
         $projects = ($this->showModal && $this->allowsProject)
-            ? Project::query()->orderBy('name')->get(['id', 'code', 'name'])
+            ? RecordVisibility::apply(Project::query())
+                ->orderBy('name')
+                ->get(['id', 'code', 'name'])
             : collect();
 
         return view('livewire.ai.module-ai-generator-modal', [

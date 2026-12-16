@@ -7,6 +7,7 @@ namespace App\Livewire\Tasks;
 use App\Models\Project;
 use App\Models\SoftwareRequirementSpec;
 use App\Models\Task;
+use App\Support\RecordVisibility;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -348,7 +349,7 @@ class TasksIndex extends Component
             ? trim($this->priorityFilter)
             : 'all';
 
-        $tasks = Task::query()
+        $tasks = RecordVisibility::apply(Task::query())
             ->with([
                 'project:id,code,name,color',
                 'requirementSpec:id,code,version,functional_requirements,non_functional_requirements',
@@ -361,11 +362,11 @@ class TasksIndex extends Component
             ->orderByDesc('id')
             ->paginate(10);
 
-        $projects = Project::query()
+        $projects = RecordVisibility::apply(Project::query())
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'color']);
 
-        $statusCounts = Task::query()
+        $statusCounts = RecordVisibility::apply(Task::query())
             ->selectRaw('status, COUNT(*) as aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status');
@@ -386,7 +387,7 @@ class TasksIndex extends Component
         ];
 
         $viewingTask = $this->viewingTaskId !== null
-            ? Task::query()
+            ? RecordVisibility::apply(Task::query())
                 ->with([
                     'project:id,code,name,color',
                     'requirementSpec:id,code,version,functional_requirements,non_functional_requirements',
@@ -420,7 +421,9 @@ class TasksIndex extends Component
             'projectId' => [
                 'required',
                 'integer',
-                Rule::exists('projects', 'id')->whereNull('deleted_at'),
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
             'requirementReference' => [
                 'nullable',
@@ -534,7 +537,7 @@ class TasksIndex extends Component
             return [];
         }
 
-        $specs = SoftwareRequirementSpec::query()
+        $specs = RecordVisibility::apply(SoftwareRequirementSpec::query())
             ->where('project_id', (int) $projectId)
             ->orderByDesc('issue_date')
             ->orderByDesc('id')

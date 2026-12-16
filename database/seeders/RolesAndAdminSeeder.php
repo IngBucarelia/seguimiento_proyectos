@@ -2,16 +2,15 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\DB;
-use Spatie\Permission\Models\Role;
-use Spatie\Permission\Models\Permission;
 use App\Models\User;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 
 /**
- * Crea los roles base, el permiso reservado para el futuro y el
- * usuario administrador por defecto del sistema.
+ * Crea los roles base, el permiso de mejoras y el usuario administrador.
  */
 class RolesAndAdminSeeder extends Seeder
 {
@@ -21,18 +20,18 @@ class RolesAndAdminSeeder extends Seeder
         DB::transaction(function () {
             // --- Roles ---
             Role::firstOrCreate(['name' => 'admin'], ['guard_name' => 'web']);
-            Role::firstOrCreate(['name' => 'colaborador'], ['guard_name' => 'web']);
+            $collaboratorRole = Role::firstOrCreate(['name' => 'colaborador'], ['guard_name' => 'web']);
 
-            // --- Permiso reservado para el futuro (sin rutas activas aún) ---
-            Permission::firstOrCreate(
+            $submitImprovementPermission = Permission::firstOrCreate(
                 ['name' => 'submit_improvement_suggestions', 'guard_name' => 'web']
             );
+            $collaboratorRole->givePermissionTo($submitImprovementPermission);
 
             // --- Usuario administrador por defecto ---
             $admin = User::firstOrCreate(
                 ['email' => 'admin@revision.local'],
                 [
-                    'name'     => 'Administrador del Sistema',
+                    'name' => 'Administrador del Sistema',
                     'password' => Hash::make('password'),
                 ]
             );
