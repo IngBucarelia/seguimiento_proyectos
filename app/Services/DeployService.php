@@ -465,7 +465,7 @@ class DeployService
         return [
             $git,
             '-c',
-            'safe.directory='.$this->basePath,
+            'safe.directory='.str_replace('\\', '/', $this->basePath),
             ...$arguments,
         ];
     }
@@ -609,10 +609,7 @@ class DeployService
         }
 
         return match ($name) {
-            'git' => [
-                'C:\\Program Files\\Git\\cmd\\git.exe',
-                'C:\\Program Files (x86)\\Git\\cmd\\git.exe',
-            ],
+            'git' => $this->windowsGitPaths(),
             'php' => [
                 'C:\\xampp\\php\\php.exe',
                 'C:\\php\\php.exe',
@@ -626,6 +623,38 @@ class DeployService
             ],
             default => [],
         };
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function windowsGitPaths(): array
+    {
+        $paths = [];
+        $localAppData = getenv('LOCALAPPDATA');
+        $userProfile = getenv('USERPROFILE');
+        $userName = getenv('USERNAME');
+
+        if (is_string($localAppData) && $localAppData !== '') {
+            $paths[] = rtrim($localAppData, '\\/').'\\Programs\\Git\\cmd\\git.exe';
+        }
+
+        if (is_string($userProfile) && $userProfile !== '') {
+            $paths[] = rtrim($userProfile, '\\/').'\\AppData\\Local\\Programs\\Git\\cmd\\git.exe';
+        }
+
+        if (
+            is_string($userName)
+            && preg_match('/^[A-Za-z0-9._ -]+$/', $userName) === 1
+        ) {
+            $paths[] = 'C:\\Users\\'.$userName.'\\AppData\\Local\\Programs\\Git\\cmd\\git.exe';
+        }
+
+        return array_values(array_unique([
+            ...$paths,
+            'C:\\Program Files\\Git\\cmd\\git.exe',
+            'C:\\Program Files (x86)\\Git\\cmd\\git.exe',
+        ]));
     }
 
     private function validateGitConfiguration(): void
