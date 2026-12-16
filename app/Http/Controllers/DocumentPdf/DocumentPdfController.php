@@ -11,6 +11,7 @@ use App\Models\ImprovementSuggestion;
 use App\Models\MeetingMinute;
 use App\Models\Project;
 use App\Models\SoftwareRequirementSpec;
+use App\Models\User;
 use App\Services\CorporatePdfService;
 use App\Support\RecordVisibility;
 use Illuminate\Database\Eloquent\Builder;
@@ -211,6 +212,39 @@ class DocumentPdfController extends Controller
                 'generatedBy' => $request->user(),
             ],
             ['filename' => 'reporte-mejoras-'.now()->format('Ymd').'.pdf'],
+            $request,
+        );
+    }
+
+    /**
+     * Genera el PDF corporativo del Directorio de Usuarios y Roles.
+     */
+    public function usersReport(Request $request): Response
+    {
+        Gate::authorize('viewAny', User::class);
+
+        $users = User::query()
+            ->with('roles:id,name')
+            ->orderBy('name')
+            ->get();
+
+        $stats = [
+            'total' => $users->count(),
+            'active' => $users->where('is_active', true)->count(),
+            'inactive' => $users->where('is_active', false)->count(),
+            'admins' => $users->filter(
+                fn (User $user): bool => $user->roles->contains('name', 'admin'),
+            )->count(),
+        ];
+
+        return $this->respond(
+            'pdf.users-report',
+            [
+                'users' => $users,
+                'stats' => $stats,
+                'generatedBy' => $request->user(),
+            ],
+            ['filename' => 'directorio-usuarios-'.now()->format('Ymd').'.pdf'],
             $request,
         );
     }

@@ -52,6 +52,19 @@ class LoginController extends Controller
             ]);
         }
 
+        $user = Auth::user();
+
+        if ($user !== null && ! $user->is_active) {
+            Auth::guard('web')->logout();
+
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            throw ValidationException::withMessages([
+                'email' => 'Tu cuenta se encuentra desactivada. Contacta al administrador.',
+            ]);
+        }
+
         RateLimiter::clear($throttleKey);
         $request->session()->regenerate();
 

@@ -12,6 +12,7 @@ use App\Livewire\MeetingMinutes\MeetingMinutesIndex;
 use App\Livewire\Projects\ProjectsIndex;
 use App\Livewire\Requirements\RequirementsSpecsIndex;
 use App\Livewire\Tasks\TasksIndex;
+use App\Livewire\Users\UsersAndRolesIndex;
 use Illuminate\Support\Facades\Route;
 
 /*--------------------------------------------------------------------------
@@ -27,7 +28,7 @@ Route::match(['get', 'post'], '/deploy', [DeployController::class, 'handle'])
 /*--------------------------------------------------------------------------
 | Dashboard (módulo activo)
 |--------------------------------------------------------------------------*/
-Route::get('/dashboard', ExecutiveDashboard::class)->name('dashboard')->middleware('auth');
+Route::get('/dashboard', ExecutiveDashboard::class)->name('dashboard')->middleware(['auth', 'active']);
 
 /*--------------------------------------------------------------------------
 | Raíz: redirige al dashboard si hay sesión, de lo contrario al login
@@ -39,7 +40,7 @@ Route::get('/', function () {
 /*--------------------------------------------------------------------------
 | Proyectos, Tareas y Seguimiento (administradores y colaboradores)
 |--------------------------------------------------------------------------*/
-Route::middleware(['auth', 'role:admin|colaborador'])->group(function () {
+Route::middleware(['auth', 'active', 'role:admin|colaborador'])->group(function () {
     Route::get('/projects', ProjectsIndex::class)->name('projects.index');
     Route::get('/tasks', TasksIndex::class)->name('tasks.index');
     Route::get('/daily-logs', DailyLogsIndex::class)->name('daily-logs.index');
@@ -62,7 +63,15 @@ Route::middleware(['auth', 'role:admin|colaborador'])->group(function () {
 |--------------------------------------------------------------------------*/
 Route::get('/soon/{modulo}', function (string $modulo) {
     return view('soon', ['modulo' => $modulo]);
-})->name('soon')->middleware('auth');
+})->name('soon')->middleware(['auth', 'active']);
+
+/*--------------------------------------------------------------------------
+| Administración: Usuarios y Roles (solo rol admin)
+|--------------------------------------------------------------------------*/
+Route::middleware(['auth', 'active', 'role:admin'])->group(function () {
+    Route::get('/users', UsersAndRolesIndex::class)->name('users.index');
+    Route::get('/users/report/generate', [DocumentPdfController::class, 'usersReport'])->name('users.report.generate');
+});
 
 /*--------------------------------------------------------------------------
 | Área preparada para administración (Parte 2)
@@ -70,6 +79,6 @@ Route::get('/soon/{modulo}', function (string $modulo) {
 | Ejemplo de protección por rol con spatie/laravel-permission:
 |    Route::middleware('role:admin')->group(function () { ... });
 |--------------------------------------------------------------------------*/
-Route::middleware(['auth'])->prefix('admin')->name('admin.')->group(function () {
+Route::middleware(['auth', 'active'])->prefix('admin')->name('admin.')->group(function () {
     // Rutas de los módulos pendientes de implementar (Parte 2).
 });

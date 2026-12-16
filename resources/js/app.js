@@ -26,6 +26,33 @@ window.confirmDelete = (title = '¿Eliminar registro?', text = 'Esta acción no 
     });
 };
 
+// Confirmación de cambio de estado de usuario (desactivar / reactivar)
+window.confirmToggleUserStatus = ({
+    title = '¿Cambiar estado del usuario?',
+    text = '',
+    confirmButtonText = 'Confirmar',
+    icon = 'warning',
+} = {}) => {
+    return Swal.fire({
+        title,
+        html: text,
+        icon,
+        showCancelButton: true,
+        confirmButtonText,
+        cancelButtonText: 'Cancelar',
+        reverseButtons: true,
+        focusCancel: true,
+        customClass: {
+            container: 'glass-swal-container',
+            popup: 'glass-swal-popup',
+            title: 'glass-swal-title',
+            content: 'glass-swal-content',
+            confirmButton: 'glass-swal-confirm',
+            cancelButton: 'glass-swal-cancel',
+        },
+    });
+};
+
 window.toast = (type = 'success', message = '') => {
     const Toast = Swal.mixin({
         toast: true,
@@ -63,6 +90,23 @@ document.addEventListener('livewire:init', () => {
             window.Livewire.dispatch('confirmed-delete', {
                 id: event?.id ?? null,
                 model: event?.model ?? null,
+            });
+        }
+    });
+
+    window.Livewire.on('confirm-toggle-user-status', async (event) => {
+        const result = await window.confirmToggleUserStatus({
+            title: event?.title ?? '¿Cambiar estado del usuario?',
+            text: event?.text ?? '',
+            confirmButtonText: event?.confirmButtonText ?? 'Confirmar',
+            icon: event?.icon ?? 'warning',
+        });
+
+        if (result.isConfirmed) {
+            // Dispara el evento de confirmación para que Livewire ejecute el cambio de estado
+            window.Livewire.dispatch('confirmed-toggle-user-status', {
+                id: event?.id ?? null,
+                action: event?.action ?? null,
             });
         }
     });
