@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\LogoutController;
+use App\Http\Controllers\DeployController;
 use App\Http\Controllers\DocumentPdf\DocumentPdfController;
 use App\Livewire\DailyLogs\DailyLogsIndex;
 use App\Livewire\Dashboard\ExecutiveDashboard;
@@ -19,6 +20,9 @@ use Illuminate\Support\Facades\Route;
 Route::get('/login', [LoginController::class, 'create'])->name('login')->middleware('guest');
 Route::post('/login', [LoginController::class, 'store'])->name('login.store')->middleware('guest');
 Route::post('/logout', [LogoutController::class, 'destroy'])->name('logout')->middleware('auth');
+
+Route::match(['get', 'post'], '/deploy', [DeployController::class, 'handle'])
+    ->name('deploy.handle');
 
 /*--------------------------------------------------------------------------
 | Dashboard (módulo activo)

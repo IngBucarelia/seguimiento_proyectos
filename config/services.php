@@ -35,4 +35,14 @@ return [
         ],
     ],
 
+    'deploy' => [
+        'token' => env('DEPLOY_TOKEN'),
+        'remote' => env('DEPLOY_REMOTE', 'origin'),
+        'branch' => env('DEPLOY_BRANCH', 'main'),
+        'git_bin' => env('DEPLOY_GIT_BIN'),
+        'php_bin' => env('DEPLOY_PHP_BIN'),
+        'composer_bin' => env('DEPLOY_COMPOSER_BIN'),
+        'npm_bin' => env('DEPLOY_NPM_BIN'),
+    ],
+
 ];
