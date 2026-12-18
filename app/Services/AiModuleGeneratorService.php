@@ -417,7 +417,9 @@ class AiModuleGeneratorService
 
         $payload = $this->unwrapModuleData($response['data']);
 
-        return $this->normalizeDailyLogsBatch($payload, $userId, $projectId);
+        $result = $this->normalizeDailyLogsBatch($payload, $userId, $projectId);
+
+        return $this->expandBulkProjectTaskAssignments($result, $promptText, $projects, $tasks, $projectId);
     }
 
     /**
@@ -1747,6 +1749,709 @@ JSON,
     }
 
     /**
+     * Expands explicit "todas las tareas" requests to include every visible task of the
+     * referenced project(s), because the language model may summarize the catalog.
+     *
+     * @param  array{days: array<int, array<string, mixed>>, task_updates: array<int, array<string, mixed>>}  $result
+     * @param  Collection<int, Project>  $projects
+     * @param  Collection<int, Task>  $tasks
+     * @return array{days: array<int, array<string, mixed>>, task_updates: array<int, array<string, mixed>>}
+     */
+    private function expandBulkProjectTaskAssignments(
+        array $result,
+        string $prompt,
+        Collection $projects,
+        Collection $tasks,
+        ?int $selectedProjectId,
+    ): array {
+        $days = is_array($result['days'] ?? null) ? $result['days'] : [];
+
+        if ($days === []) {
+            return $result;
+        }
+
+        $workingDayIndexes = [];
+
+        foreach ($days as $dayIndex => $day) {
+            if (is_array($day) && ! (bool) ($day['isNonWorkingDay'] ?? false)) {
+                $workingDayIndexes[] = $dayIndex;
+            }
+        }
+
+        if ($workingDayIndexes === []) {
+            return $result;
+        }
+
+        $targets = $this->resolveBulkProjectTaskTargets(
+            $prompt,
+            $projects,
+            $selectedProjectId,
+            $workingDayIndexes,
+            $days,
+        );
+
+        if ($targets === []) {
+            return $result;
+        }
+
+        $updates = is_array($result['task_updates'] ?? null) ? $result['task_updates'] : [];
+        $updateIndexesByTaskId = [];
+
+        foreach ($updates as $updateIndex => $update) {
+            if (is_array($update) && is_numeric($update['task_id'] ?? null)) {
+                $updateIndexesByTaskId[(int) $update['task_id']] = $updateIndex;
+            }
+        }
+
+        foreach ($targets as $projectId => $target) {
+            $project = $projects->first(
+                static fn (Project $candidate): bool => (int) $candidate->id === (int) $projectId,
+            );
+
+            if ($project === null) {
+                continue;
+            }
+
+            $targetDayIndexes = is_array($target['day_indexes'] ?? null)
+                ? array_values(array_intersect($workingDayIndexes, $target['day_indexes']))
+                : $workingDayIndexes;
+
+            if ($targetDayIndexes === []) {
+                $targetDayIndexes = $workingDayIndexes;
+            }
+
+            $projectTasks = $tasks
+                ->filter(static fn (Task $task): bool => (int) $task->project_id === (int) $projectId)
+                ->values();
+
+            if ($projectTasks->isEmpty()) {
+                continue;
+            }
+
+            $projectTaskIds = [];
+
+            foreach ($projectTasks as $task) {
+                $projectTaskIds[(int) $task->id] = true;
+            }
+
+            $assignedTaskIds = [];
+            $assignedTaskIdsByDay = [];
+            $dayTaskCounts = [];
+
+            foreach ($targetDayIndexes as $dayIndex) {
+                $items = is_array($days[$dayIndex]['items'] ?? null) ? $days[$dayIndex]['items'] : [];
+                $count = 0;
+                $assignedTaskIdsByDay[$dayIndex] = [];
+
+                foreach ($items as $item) {
+                    if (! is_array($item) || ! is_numeric($item['task_id'] ?? null)) {
+                        continue;
+                    }
+
+                    $taskId = (int) $item['task_id'];
+
+                    if (! isset($projectTaskIds[$taskId])) {
+                        continue;
+                    }
+
+                    $assignedTaskIds[$taskId] = true;
+                    $assignedTaskIdsByDay[$dayIndex][$taskId] = true;
+                    $count++;
+                }
+
+                $dayTaskCounts[$dayIndex] = $count;
+            }
+
+            $assignTaskOnEveryDay = (bool) ($target['tasks_on_every_day'] ?? false);
+
+            foreach ($projectTasks as $task) {
+                $taskId = (int) $task->id;
+
+                if ($assignTaskOnEveryDay) {
+                    foreach ($targetDayIndexes as $dayIndex) {
+                        if (isset($assignedTaskIdsByDay[$dayIndex][$taskId])) {
+                            continue;
+                        }
+
+                        if (! is_array($days[$dayIndex]['items'] ?? null)) {
+                            $days[$dayIndex]['items'] = [];
+                        }
+
+                        $taskTitle = trim((string) $task->title);
+                        $days[$dayIndex]['items'][] = [
+                            'project_id' => (int) $projectId,
+                            'task_id' => $taskId,
+                            'start_time' => null,
+                            'end_time' => null,
+                            'minutes' => 15,
+                            'activity' => Str::limit($taskTitle !== '' ? $taskTitle : (string) $task->code, 1000, ''),
+                            'manual_minutes' => false,
+                            'task_hint' => '',
+                            'selected' => true,
+                        ];
+                        $assignedTaskIdsByDay[$dayIndex][$taskId] = true;
+                        $dayTaskCounts[$dayIndex] = ($dayTaskCounts[$dayIndex] ?? 0) + 1;
+                    }
+
+                    continue;
+                }
+
+                if (isset($assignedTaskIds[$taskId])) {
+                    continue;
+                }
+
+                $targetDayIndex = $targetDayIndexes[0];
+
+                foreach ($targetDayIndexes as $dayIndex) {
+                    if (($dayTaskCounts[$dayIndex] ?? 0) < ($dayTaskCounts[$targetDayIndex] ?? 0)) {
+                        $targetDayIndex = $dayIndex;
+                    }
+                }
+
+                if (! is_array($days[$targetDayIndex]['items'] ?? null)) {
+                    $days[$targetDayIndex]['items'] = [];
+                }
+
+                $taskTitle = trim((string) $task->title);
+                $days[$targetDayIndex]['items'][] = [
+                    'project_id' => (int) $projectId,
+                    'task_id' => $taskId,
+                    'start_time' => null,
+                    'end_time' => null,
+                    'minutes' => 15,
+                    'activity' => Str::limit($taskTitle !== '' ? $taskTitle : (string) $task->code, 1000, ''),
+                    'manual_minutes' => false,
+                    'task_hint' => '',
+                    'selected' => true,
+                ];
+                $dayTaskCounts[$targetDayIndex] = ($dayTaskCounts[$targetDayIndex] ?? 0) + 1;
+            }
+
+            $dailyMinutes = $target['daily_minutes'] ?? null;
+
+            if (is_int($dailyMinutes) && $dailyMinutes > 0) {
+                foreach ($targetDayIndexes as $dayIndex) {
+                    if (! is_array($days[$dayIndex]['items'] ?? null)) {
+                        continue;
+                    }
+
+                    $blockIndexes = [];
+
+                    foreach ($days[$dayIndex]['items'] as $itemIndex => $item) {
+                        if (! is_array($item) || ! is_numeric($item['task_id'] ?? null)) {
+                            continue;
+                        }
+
+                        if (isset($projectTaskIds[(int) $item['task_id']])) {
+                            $blockIndexes[] = $itemIndex;
+                        }
+                    }
+
+                    $blockCount = count($blockIndexes);
+
+                    if ($blockCount === 0) {
+                        continue;
+                    }
+
+                    $totalMinutes = max(1, min(1440, $dailyMinutes));
+                    $baseMinutes = intdiv($totalMinutes, $blockCount);
+                    $remainder = $totalMinutes % $blockCount;
+
+                    foreach ($blockIndexes as $position => $itemIndex) {
+                        $days[$dayIndex]['items'][$itemIndex]['minutes'] = $baseMinutes + ($position < $remainder ? 1 : 0);
+                        $days[$dayIndex]['items'][$itemIndex]['start_time'] = null;
+                        $days[$dayIndex]['items'][$itemIndex]['end_time'] = null;
+                        $days[$dayIndex]['items'][$itemIndex]['manual_minutes'] = false;
+                    }
+                }
+            }
+
+            $targetStatus = $target['status'] ?? null;
+
+            if (! is_string($targetStatus) || ! array_key_exists($targetStatus, Task::statuses())) {
+                continue;
+            }
+
+            foreach ($projectTasks as $task) {
+                $taskId = (int) $task->id;
+                $currentStatus = (string) $task->status;
+
+                if ($currentStatus === $targetStatus) {
+                    if (isset($updateIndexesByTaskId[$taskId])) {
+                        unset($updates[$updateIndexesByTaskId[$taskId]], $updateIndexesByTaskId[$taskId]);
+                    }
+
+                    continue;
+                }
+
+                $update = [
+                    'task_id' => $taskId,
+                    'task_code' => (string) $task->code,
+                    'task_title' => (string) $task->title,
+                    'current_status' => $currentStatus,
+                    'status' => $targetStatus,
+                    'note' => $targetStatus === Task::STATUS_DONE
+                        ? 'Todas las tareas del proyecto '.$project->name.' completadas según el resumen.'
+                        : 'Todas las tareas del proyecto '.$project->name.' actualizadas según el resumen.',
+                    'selected' => true,
+                ];
+
+                if (isset($updateIndexesByTaskId[$taskId])) {
+                    $updates[$updateIndexesByTaskId[$taskId]] = $update;
+
+                    continue;
+                }
+
+                $updates[] = $update;
+                $updateIndexesByTaskId[$taskId] = array_key_last($updates);
+            }
+        }
+
+        return [
+            'days' => array_values($days),
+            'task_updates' => array_values($updates),
+        ];
+    }
+
+    /**
+     * @param  Collection<int, Project>  $projects
+     * @param  array<int, int>  $workingDayIndexes
+     * @param  array<int, array<string, mixed>>  $days
+     * @return array<int, array{status: ?string, day_indexes: array<int, int>, daily_minutes: ?int, tasks_on_every_day: bool}>
+     */
+    private function resolveBulkProjectTaskTargets(
+        string $prompt,
+        Collection $projects,
+        ?int $selectedProjectId,
+        array $workingDayIndexes,
+        array $days,
+    ): array {
+        $sentences = preg_split('/(?<!\d)\.(?!\d)|[!?;\r\n]+/u', $prompt) ?: [$prompt];
+        $targets = [];
+        $lastProjectIds = [];
+        $lastDayIndexes = [];
+
+        foreach ($sentences as $sentence) {
+            $normalized = $this->normalizeMatchText($sentence);
+
+            if ($normalized === '') {
+                continue;
+            }
+
+            $matchedProjectIds = $this->matchProjectsInNormalizedText($normalized, $projects);
+            $explicitDayIndexes = $this->resolveWeekdayDayIndexes($normalized, $workingDayIndexes, $days);
+            $hasBulkPhrase = $this->isBulkTaskRequest($normalized);
+            $dayBackReference = preg_match('/\b(?:este|ese|aquel|dicho|mismo)\s+dia\b/u', $normalized) === 1;
+            $projectBackReference = preg_match('/\b(?:en el cual|del cual|dicho proyecto|mismo proyecto|este proyecto|ese proyecto)\b/u', $normalized) === 1;
+
+            if ($explicitDayIndexes !== []) {
+                $lastDayIndexes = $explicitDayIndexes;
+            }
+
+            $sentenceProjectIds = $matchedProjectIds;
+
+            if ($sentenceProjectIds === [] && $lastProjectIds !== [] && ($projectBackReference || $hasBulkPhrase)) {
+                $sentenceProjectIds = $lastProjectIds;
+            }
+
+            if ($matchedProjectIds !== []) {
+                $lastProjectIds = $matchedProjectIds;
+            }
+
+            $sentenceDayIndexes = $explicitDayIndexes;
+
+            if ($sentenceDayIndexes === []) {
+                if ($lastDayIndexes !== [] && ($dayBackReference || ($matchedProjectIds === [] && $sentenceProjectIds !== []))) {
+                    $sentenceDayIndexes = $lastDayIndexes;
+                } else {
+                    $sentenceDayIndexes = $workingDayIndexes;
+                }
+            }
+
+            if (! $hasBulkPhrase) {
+                continue;
+            }
+
+            if ($sentenceProjectIds === [] && $selectedProjectId !== null) {
+                $sentenceProjectIds = [$selectedProjectId];
+            }
+
+            if ($sentenceProjectIds === []) {
+                $sentenceProjectIds = $this->inferBulkProjectIdsFromDayItems(
+                    $sentenceDayIndexes,
+                    $days,
+                    $projects,
+                );
+            }
+
+            if ($sentenceProjectIds === []) {
+                continue;
+            }
+
+            $status = $this->resolveBulkTaskStatus($normalized);
+            $dailyMinutes = $this->parseDailyMinutes($sentence);
+            $tasksOnEveryDay = $this->requestsTasksOnEveryDay($normalized);
+
+            foreach ($sentenceProjectIds as $projectId) {
+                $projectId = (int) $projectId;
+                $dayIndexes = array_values(array_unique($sentenceDayIndexes));
+
+                if (! isset($targets[$projectId])) {
+                    $targets[$projectId] = [
+                        'status' => $status,
+                        'day_indexes' => $dayIndexes,
+                        'daily_minutes' => $dailyMinutes,
+                        'tasks_on_every_day' => $tasksOnEveryDay,
+                    ];
+
+                    continue;
+                }
+
+                $targets[$projectId]['day_indexes'] = array_values(array_unique([
+                    ...$targets[$projectId]['day_indexes'],
+                    ...$dayIndexes,
+                ]));
+
+                if ($status !== null && $targets[$projectId]['status'] !== Task::STATUS_DONE) {
+                    $targets[$projectId]['status'] = $status;
+                }
+
+                if ($dailyMinutes !== null) {
+                    $targets[$projectId]['daily_minutes'] = $dailyMinutes;
+                }
+
+                $targets[$projectId]['tasks_on_every_day'] = $targets[$projectId]['tasks_on_every_day']
+                    || $tasksOnEveryDay;
+            }
+        }
+
+        return $targets;
+    }
+
+    private function isBulkTaskRequest(string $normalizedText): bool
+    {
+        if (
+            preg_match(
+                '/\bno\s+(?:\w+\s+){0,3}(?:todas?\s+las?\s+tareas|todos?\s+los?\s+pendientes|cada\s+una\s+de\s+las\s+tareas|la\s+totalidad\s+de\s+las\s+tareas)\b/u',
+                $normalizedText,
+            ) === 1
+        ) {
+            return false;
+        }
+
+        if (
+            preg_match(
+                '/\b(?:todas?\s+las?\s+tareas|todos?\s+los?\s+pendientes|cada\s+una\s+de\s+las\s+tareas|la\s+totalidad\s+de\s+las?\s+tareas|todas?\s+las?\s+actividades\s+del?\s+proyecto)\b/u',
+                $normalizedText,
+            ) === 1
+        ) {
+            return true;
+        }
+
+        return preg_match('/\btareas\b/u', $normalizedText) === 1
+            && preg_match('/\b(?:en su totalidad|al completo|al cien por ciento|100 por ciento|sin omitir ninguna|sin excepciones)\b/u', $normalizedText) === 1;
+    }
+
+    private function requestsTasksOnEveryDay(string $normalizedText): bool
+    {
+        return preg_match(
+            '/\b(?:(?:todas?\s+las?\s+tareas|todos?\s+los?\s+pendientes).{0,45}(?:cada|todos?\s+los?)\s+dias?|(?:cada|todos?\s+los?)\s+dias?.{0,45}(?:todas?\s+las?\s+tareas|todos?\s+los?\s+pendientes))\b/u',
+            $normalizedText,
+        ) === 1;
+    }
+
+    /**
+     * @param  array<int, int>  $dayIndexes
+     * @param  array<int, array<string, mixed>>  $days
+     * @param  Collection<int, Project>  $projects
+     * @return array<int, int>
+     */
+    private function inferBulkProjectIdsFromDayItems(
+        array $dayIndexes,
+        array $days,
+        Collection $projects,
+    ): array {
+        $scores = [];
+
+        foreach ($dayIndexes as $dayIndex) {
+            $items = is_array($days[$dayIndex]['items'] ?? null) ? $days[$dayIndex]['items'] : [];
+
+            foreach ($items as $item) {
+                if (! is_array($item) || ! is_numeric($item['project_id'] ?? null)) {
+                    continue;
+                }
+
+                $projectId = (int) $item['project_id'];
+
+                if (! $projects->contains(static fn (Project $project): bool => (int) $project->id === $projectId)) {
+                    continue;
+                }
+
+                $scores[$projectId] = ($scores[$projectId] ?? 0)
+                    + (is_numeric($item['task_id'] ?? null) ? 2 : 1);
+            }
+        }
+
+        if ($scores === []) {
+            return [];
+        }
+
+        arsort($scores);
+        $bestScore = reset($scores);
+        $bestProjectIds = [];
+
+        foreach ($scores as $projectId => $score) {
+            if ($score !== $bestScore) {
+                continue;
+            }
+
+            $bestProjectIds[] = (int) $projectId;
+        }
+
+        return count($bestProjectIds) === 1 ? $bestProjectIds : [];
+    }
+
+    /**
+     * @param  array<int, int>  $workingDayIndexes
+     * @param  array<int, array<string, mixed>>  $days
+     * @return array<int, int>
+     */
+    private function resolveWeekdayDayIndexes(
+        string $normalizedText,
+        array $workingDayIndexes,
+        array $days,
+    ): array {
+        $weekdayNumbers = [
+            'domingo' => 0,
+            'lunes' => 1,
+            'martes' => 2,
+            'miercoles' => 3,
+            'jueves' => 4,
+            'viernes' => 5,
+            'sabado' => 6,
+        ];
+        $matchedWeekdays = [];
+        $weekdayPattern = 'lunes|martes|miercoles|jueves|viernes|sabado|domingo';
+
+        if (preg_match_all('/\b('.$weekdayPattern.')\b/u', $normalizedText, $matches) < 1) {
+            return [];
+        }
+
+        foreach ($matches[1] as $weekdayName) {
+            if (isset($weekdayNumbers[$weekdayName])) {
+                $matchedWeekdays[$weekdayNumbers[$weekdayName]] = true;
+            }
+        }
+
+        $rangePatterns = [
+            '/\b('.$weekdayPattern.')\s+(?:a|al|hasta)\s+(?:el\s+)?('.$weekdayPattern.')\b/u',
+            '/\bentre\s+(?:el\s+)?('.$weekdayPattern.')\s+y\s+(?:el\s+)?('.$weekdayPattern.')\b/u',
+        ];
+
+        foreach ($rangePatterns as $rangePattern) {
+            if (preg_match_all($rangePattern, $normalizedText, $rangeMatches, PREG_SET_ORDER) < 1) {
+                continue;
+            }
+
+            foreach ($rangeMatches as $rangeMatch) {
+                $startWeekday = $weekdayNumbers[$rangeMatch[1]] ?? null;
+                $endWeekday = $weekdayNumbers[$rangeMatch[2]] ?? null;
+
+                if ($startWeekday === null || $endWeekday === null) {
+                    continue;
+                }
+
+                $currentWeekday = $startWeekday;
+
+                for ($step = 0; $step < 7; $step++) {
+                    $matchedWeekdays[$currentWeekday] = true;
+
+                    if ($currentWeekday === $endWeekday) {
+                        break;
+                    }
+
+                    $currentWeekday = ($currentWeekday + 1) % 7;
+                }
+            }
+        }
+
+        $resolved = [];
+
+        foreach ($workingDayIndexes as $dayIndex) {
+            $dateValue = $days[$dayIndex]['date'] ?? null;
+
+            if (! is_string($dateValue) || $dateValue === '') {
+                continue;
+            }
+
+            try {
+                $date = Carbon::parse($dateValue);
+            } catch (Throwable) {
+                continue;
+            }
+
+            if (isset($matchedWeekdays[$date->dayOfWeek])) {
+                $resolved[] = $dayIndex;
+            }
+        }
+
+        return $resolved;
+    }
+
+    private function parseDailyMinutes(string $sentence): ?int
+    {
+        $text = Str::lower(Str::ascii($sentence));
+        $hours = null;
+
+        if (preg_match('/\b(\d+(?:[.,]\d+)?)\s*(?:horas?|hrs?|hs?|h)?\.?\s*(?:diarias?|diarios?|al\s+dia|por\s+dia|cada\s+dia)\b/u', $text, $matches) === 1) {
+            $hours = (float) str_replace(',', '.', $matches[1]);
+        } elseif (preg_match('/\b(\d+(?:[.,]\d+)?)\s*(?:horas?|hrs?|hs?|h)\s*\/\s*dia\b/u', $text, $matches) === 1) {
+            $hours = (float) str_replace(',', '.', $matches[1]);
+        }
+
+        if ($hours === null || $hours <= 0) {
+            return null;
+        }
+
+        return max(1, min(1440, (int) round($hours * 60)));
+    }
+
+    /**
+     * @param  Collection<int, Project>  $projects
+     * @return array<int, int>
+     */
+    private function matchProjectsInNormalizedText(string $text, Collection $projects): array
+    {
+        $direct = [];
+
+        foreach ($projects as $project) {
+            $projectId = (int) $project->id;
+            $code = $this->normalizeMatchText((string) $project->code);
+            $name = $this->normalizeMatchText((string) $project->name);
+
+            if ($name !== '' && $this->normalizedTextContains($text, $name)) {
+                $direct[$projectId] = strlen($name) + 1;
+
+                continue;
+            }
+
+            if ($code !== '' && $this->normalizedTextContains($text, $code)) {
+                $direct[$projectId] = strlen($code);
+            }
+        }
+
+        if ($direct !== []) {
+            arsort($direct);
+            $matched = [];
+
+            foreach ($direct as $projectId => $length) {
+                $project = $projects->first(
+                    static fn (Project $candidate): bool => (int) $candidate->id === (int) $projectId,
+                );
+                $name = $project !== null ? $this->normalizeMatchText((string) $project->name) : '';
+                $containedInLongerMatch = false;
+
+                foreach ($matched as $matchedProjectId) {
+                    $other = $projects->first(
+                        static fn (Project $candidate): bool => (int) $candidate->id === (int) $matchedProjectId,
+                    );
+                    $otherName = $other !== null ? $this->normalizeMatchText((string) $other->name) : '';
+
+                    if ($name !== '' && $otherName !== '' && str_contains($otherName, $name)) {
+                        $containedInLongerMatch = true;
+
+                        break;
+                    }
+                }
+
+                if (! $containedInLongerMatch) {
+                    $matched[] = $projectId;
+                }
+            }
+
+            return $matched;
+        }
+
+        $bestScore = 0;
+        $fallback = [];
+
+        foreach ($projects as $project) {
+            $name = $this->normalizeMatchText((string) $project->name);
+
+            if ($name === '') {
+                continue;
+            }
+
+            $tokens = array_values(array_unique(array_filter(
+                explode(' ', $name),
+                static fn (string $token): bool => strlen($token) >= 4 && ! in_array($token, [
+                    'sistema',
+                    'proyecto',
+                    'proyectos',
+                    'gestion',
+                    'aplicacion',
+                    'plataforma',
+                    'software',
+                    'web',
+                    'app',
+                ], true),
+            )));
+
+            if ($tokens === []) {
+                continue;
+            }
+
+            $hits = count(array_filter(
+                $tokens,
+                fn (string $token): bool => $this->normalizedTextContains($text, $token),
+            ));
+
+            if ($hits === 0) {
+                continue;
+            }
+
+            if ($hits > $bestScore) {
+                $bestScore = $hits;
+                $fallback = [(int) $project->id];
+            } elseif ($hits === $bestScore) {
+                $fallback[] = (int) $project->id;
+            }
+        }
+
+        return $fallback;
+    }
+
+    private function resolveBulkTaskStatus(string $normalizedText): ?string
+    {
+        if (preg_match('/(?:complet(?:e|o|amos|aron|aste|ado|ada|ados|adas|as|en)|termin(?:e|o|amos|aron|aste|ado|ada|ados|adas|as|en)|finalic(?:e|o|amos|aron|aste|ado|ada|ados|adas|as|en)|finaliz(?:e|o|amos|aron|aste|ado|ada|ados|adas|as|en)|realic(?:e|amos|aron|aste|ado|ada|ados|adas|as|en)|\bhiz[eo]\b|\bhic(?:e|iste|imos|ieron)\b|\bhech(?:o|a|os|as)\b|\bacab(?:e|o|amos|aron|aste|ado|ada|ados|adas)\b|\bcerr(?:e|o|amos|aron|aste|ado|ada|ados|adas)\b|\bdone\b)/u', $normalizedText) === 1) {
+            return Task::STATUS_DONE;
+        }
+
+        if (preg_match('/(?:avanc(?:e|o|amos|aron|aste|ado|ada)|avanz(?:o|amos|aron|aste|ado|ada)|realizando|haciendo|trabajando|progreso|en curso|in progress)/u', $normalizedText) === 1) {
+            return Task::STATUS_IN_PROGRESS;
+        }
+
+        return null;
+    }
+
+    private function normalizeMatchText(string $value): string
+    {
+        $normalized = Str::lower(Str::ascii(trim($value)));
+        $normalized = preg_replace('/[^a-z0-9]+/', ' ', $normalized) ?? $normalized;
+
+        return trim($normalized);
+    }
+
+    private function normalizedTextContains(string $haystack, string $needle): bool
+    {
+        if ($needle === '') {
+            return false;
+        }
+
+        return preg_match('/(?<![a-z0-9])'.preg_quote($needle, '/').'(?![a-z0-9])/u', $haystack) === 1;
+    }
+
+    /**
      * @return array<int, mixed>
      */
     private function extractGeneratedDailyLogDays(mixed $payload): array
@@ -2751,6 +3456,7 @@ Reglas obligatorias:
 - Si el usuario no indica horas para una actividad laboral, asigna una duración estimada razonable (mínimo 15 minutos) para que el día quede completo.
 - Asigna "project_code" y "task_code" solo si aparecen en los catálogos. Si una tarea mencionada no existe en el catálogo, deja "task_code": null y describe el trabajo en "activity"; no inventes códigos ni IDs.
 - Para actividades no ligadas a una tarea (por ejemplo reuniones, capacitaciones o coordinación), usa "task_code": null y conserva el proyecto si se identifica o déjalo null. Aun así deben tener "activity" y "minutes".
+- Si el usuario pide "todas las tareas" (o expresiones equivalentes como "todos los pendientes", "cada una de las tareas" o "las tareas en su totalidad") de un proyecto, no elijas una muestra ni las más representativas: incluye TODAS las tareas de ese proyecto que aparecen en el catálogo, una por cada tarea, sin omitir ninguna ni resumirlas en un solo bloque. Respeta el proyecto y los días concretos indicados para cada una (por ejemplo "solo el lunes" o "de lunes a martes"): asígnalas únicamente a esos días y repártelas entre ellos si son varios; si indica horas diarias para ese proyecto, ajusta la suma de minutos de sus bloques en cada día a ese total. Si indica que fueron todas cada día, inclúyelas en cada día. En "task_status_updates" registra todas las tareas de ese proyecto cuyo estado cambie (por ejemplo a "done" si dice que las completó, realizó, terminó o dejó completadas).
 - "summary" debe resumir brevemente lo realizado en ese día; "next_plan" e "impediments" solo si el usuario los menciona (si no, null).
 - Si un día es festivo o no laborado, usa "is_non_working_day": true, completa "non_working_reason" y deja "items": [].
 - En "task_status_updates" incluye solo tareas existentes del catálogo cuyo estado cambie según lo narrado: "completada/completé/terminé" => done; "avancé/seguí/en progreso" => in_progress; "pendiente/reabierta" => pending. Usa el estado final y no incluyas tareas sin cambio de estado ni tareas inventadas.
