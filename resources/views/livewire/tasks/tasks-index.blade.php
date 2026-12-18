@@ -180,35 +180,30 @@
         </div>
     </x-glass-card>
 
-    {{-- Grid de Tareas (Diseño tipo Cards) --}}
-    <div class="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2 xl:grid-cols-3">
+    {{-- Grid de Tareas: hasta 4 columnas iguales, se adapta al ancho disponible --}}
+    <div class="grid items-stretch gap-4" style="grid-template-columns: repeat(auto-fill, minmax(max(205px, calc((100% - 3rem) / 4)), 1fr));">
         @forelse($tasks as $task)
             <article
                 wire:key="task-card-{{ $task->id }}"
-                class="group relative flex min-w-0 flex-col overflow-hidden rounded-3xl border border-slate-200/70 bg-white/80 p-5 shadow-[0_8px_24px_rgba(15,23,42,0.06)] backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-slate-300/80 hover:shadow-[0_16px_40px_rgba(15,23,42,0.11)] dark:border-slate-700/60 dark:bg-slate-900/70"
+                class="group relative flex min-w-0 flex-col overflow-hidden rounded-[1.75rem] border border-slate-200/70 bg-white/80 p-4 shadow-[0_8px_24px_rgba(15,23,42,0.06)] backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-slate-300/80 hover:shadow-[0_16px_40px_rgba(15,23,42,0.11)] dark:border-slate-700/60 dark:bg-slate-900/70"
             >
                 <div
-                    class="absolute inset-y-5 left-0 w-1 rounded-r-full"
+                    class="absolute inset-y-6 left-0 w-1 rounded-r-full"
                     style="background-color: {{ $task->project?->color ?? '#2563eb' }}"
                     aria-hidden="true"
                 ></div>
 
-                {{-- Header con código, prioridad y acciones --}}
-                <div class="flex items-center justify-between gap-3">
-                    <div class="flex min-w-0 items-center gap-2">
-                        <span class="inline-flex shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-bold tracking-[0.08em] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                            {{ $task->code }}
-                        </span>
-                        <x-glass-badge :variant="$task->priority_variant" class="shrink-0 px-2.5 text-[11px]">
-                            {{ $task->priority_label }}
-                        </x-glass-badge>
-                    </div>
+                {{-- Header con código y acciones --}}
+                <div class="flex items-center justify-between gap-2">
+                    <span class="inline-flex shrink-0 rounded-full bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-bold tracking-[0.08em] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {{ $task->code }}
+                    </span>
 
-                    <div class="flex shrink-0 items-center gap-0.5">
+                    <div class="flex shrink-0 items-center">
                         <button
                             type="button"
                             wire:click="openDetailModal({{ $task->id }})"
-                            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-400 transition-all hover:border-blue-100 hover:bg-blue-50 hover:text-blue-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:border-blue-900/60 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-transparent text-slate-400 transition-all hover:border-blue-100 hover:bg-blue-50 hover:text-blue-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:border-blue-900/60 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
                             title="Ver detalle"
                             aria-label="Ver detalle de {{ $task->title }}"
                         >
@@ -220,7 +215,7 @@
                         <button
                             type="button"
                             wire:click="openEditModal({{ $task->id }})"
-                            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-400 transition-all hover:border-amber-100 hover:bg-amber-50 hover:text-amber-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:hover:border-amber-900/60 dark:hover:bg-amber-950/40 dark:hover:text-amber-300"
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-transparent text-slate-400 transition-all hover:border-amber-100 hover:bg-amber-50 hover:text-amber-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:hover:border-amber-900/60 dark:hover:bg-amber-950/40 dark:hover:text-amber-300"
                             title="Editar"
                             aria-label="Editar {{ $task->title }}"
                         >
@@ -231,7 +226,7 @@
                         <button
                             type="button"
                             wire:click="confirmDelete({{ $task->id }})"
-                            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-400 transition-all hover:border-red-100 hover:bg-red-50 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:border-red-900/60 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-transparent text-slate-400 transition-all hover:border-red-100 hover:bg-red-50 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:border-red-900/60 dark:hover:bg-red-950/40 dark:hover:text-red-300"
                             title="Eliminar"
                             aria-label="Eliminar {{ $task->title }}"
                         >
@@ -243,21 +238,21 @@
                 </div>
 
                 {{-- Título --}}
-                <h3 class="mt-4 line-clamp-2 min-h-[2.9rem] text-[17px] font-bold leading-snug tracking-[-0.015em] text-slate-900 dark:text-white">
+                <h3 class="mt-3 line-clamp-2 min-h-[2.6rem] text-[15px] font-bold leading-snug tracking-[-0.01em] text-slate-900 dark:text-white" title="{{ $task->title }}">
                     {{ $task->title }}
                 </h3>
 
                 {{-- Descripción (preview) --}}
-                <p class="mt-1.5 line-clamp-2 min-h-[2.6rem] text-sm leading-relaxed {{ $task->description ? 'text-slate-500 dark:text-slate-400' : 'italic text-slate-400 dark:text-slate-500' }}">
+                <p class="mt-1 line-clamp-2 min-h-[2.6rem] text-[13px] leading-relaxed {{ $task->description ? 'text-slate-500 dark:text-slate-400' : 'italic text-slate-400 dark:text-slate-500' }}">
                     {{ $task->description ?: 'Sin descripción' }}
                 </p>
 
                 {{-- Proyecto y requerimiento (siempre ambos, para igualar la altura de las tarjetas) --}}
-                <div class="mt-4 space-y-2">
+                <div class="mt-3 space-y-2">
                     @if($task->project)
-                        <div class="flex items-center gap-3 rounded-2xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                        <div class="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-2.5 py-2 dark:bg-slate-800/60">
                             <div
-                                class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
                                 style="color: {{ $task->project->color }}; background-color: {{ $task->project->color }}1f"
                                 aria-hidden="true"
                             >
@@ -274,27 +269,27 @@
                             </div>
                         </div>
                     @else
-                        <div class="flex items-center gap-3 rounded-2xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
-                            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-200/70 text-slate-400 dark:bg-slate-700/60" aria-hidden="true">
+                        <div class="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-2.5 py-2 dark:bg-slate-800/60">
+                            <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-200/70 text-slate-400 dark:bg-slate-700/60" aria-hidden="true">
                                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
                                 </svg>
                             </div>
-                            <p class="text-[13px] italic text-slate-400 dark:text-slate-500">Sin proyecto</p>
+                            <p class="text-xs italic text-slate-400 dark:text-slate-500">Sin proyecto</p>
                         </div>
                     @endif
 
                     @if($task->linked_requirement)
-                        <div class="flex items-center gap-3 rounded-2xl bg-violet-50/70 px-3 py-2.5 dark:bg-violet-950/25">
-                            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300" aria-hidden="true">
+                        <div class="flex items-center gap-2.5 rounded-2xl bg-violet-50/70 px-2.5 py-2 dark:bg-violet-950/25">
+                            <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300" aria-hidden="true">
                                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6M9 8h2m5-3H8a2 2 0 00-2 2v12a2 2 0 002 2h8a2 2 0 002-2V7l-2-2z" />
                                 </svg>
                             </div>
                             <div class="min-w-0">
                                 <p class="text-[10px] font-semibold uppercase tracking-[0.12em] text-violet-400 dark:text-violet-400/80">Requerimiento</p>
-                                <p class="flex items-baseline gap-1.5 text-[13px] font-semibold text-slate-700 dark:text-slate-200">
-                                    <span class="shrink-0 font-mono text-xs text-violet-600 dark:text-violet-300">{{ $task->linked_requirement['code'] }}</span>
+                                <p class="flex items-baseline gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                    <span class="shrink-0 font-mono text-[11px] text-violet-600 dark:text-violet-300">{{ $task->linked_requirement['code'] }}</span>
                                     <span class="min-w-0 truncate" title="{{ $task->linked_requirement['name'] ?? $task->linked_requirement['type_label'] }}">
                                         {{ $task->linked_requirement['name'] ?? $task->linked_requirement['type_label'] }}
                                     </span>
@@ -302,19 +297,19 @@
                             </div>
                         </div>
                     @else
-                        <div class="flex items-center gap-3 rounded-2xl border border-dashed border-slate-200 px-3 py-2.5 dark:border-slate-700">
-                            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-300 dark:bg-slate-800 dark:text-slate-600" aria-hidden="true">
+                        <div class="flex items-center gap-2.5 rounded-2xl border border-dashed border-slate-200 px-2.5 py-2 dark:border-slate-700">
+                            <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-300 dark:bg-slate-800 dark:text-slate-600" aria-hidden="true">
                                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6M9 8h2m5-3H8a2 2 0 00-2 2v12a2 2 0 002 2h8a2 2 0 002-2V7l-2-2z" />
                                 </svg>
                             </div>
-                            <p class="text-[13px] italic text-slate-400 dark:text-slate-500">Sin requerimiento asociado</p>
+                            <p class="text-xs italic text-slate-400 dark:text-slate-500">Sin requerimiento</p>
                         </div>
                     @endif
                 </div>
 
-                {{-- Estado y fecha límite --}}
-                <div class="mt-auto grid grid-cols-2 items-center gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+                {{-- Estado, prioridad y fecha límite --}}
+                <div class="mt-auto space-y-2.5 pt-3">
                     <div class="relative flex items-center">
                         <select
                             x-on:change="$wire.quickUpdateStatus({{ $task->id }}, $event.target.value)"
@@ -339,19 +334,23 @@
                         </svg>
                     </div>
 
-                    {{-- Fecha límite --}}
-                    <div class="flex items-center justify-end gap-2 text-xs {{ $task->due_date ? ($task->is_overdue ? 'text-red-600 dark:text-red-400' : 'text-slate-600 dark:text-slate-300') : 'text-slate-400 dark:text-slate-500' }}">
-                        <svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                        </svg>
-                        @if($task->due_date)
-                            <span class="font-bold">{{ $task->due_date->format('d/m/Y') }}</span>
-                            @if($task->is_overdue)
-                                <span class="rounded-full bg-red-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-red-600 dark:bg-red-950/40 dark:text-red-300">Vencida</span>
-                            @endif
-                        @else
-                            <span>Sin fecha</span>
-                        @endif
+                    <div class="flex items-center justify-between gap-2">
+                        <x-glass-badge :variant="$task->priority_variant" class="shrink-0 px-2.5 text-[11px]">
+                            {{ $task->priority_label }}
+                        </x-glass-badge>
+
+                        {{-- Fecha límite --}}
+                        <div
+                            class="flex min-w-0 items-center gap-1.5 text-xs {{ $task->due_date ? ($task->is_overdue ? 'text-red-600 dark:text-red-400' : 'text-slate-600 dark:text-slate-300') : 'text-slate-400 dark:text-slate-500' }}"
+                            @if($task->is_overdue) title="Tarea vencida" @endif
+                        >
+                            <svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                            <span class="{{ $task->due_date ? 'font-bold' : '' }} truncate">
+                                {{ $task->due_date ? $task->due_date->format('d/m/Y') : 'Sin fecha' }}
+                            </span>
+                        </div>
                     </div>
                 </div>
             </article>
