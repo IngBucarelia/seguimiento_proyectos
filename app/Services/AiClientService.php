@@ -6,22 +6,23 @@ namespace App\Services;
 
 use App\Exceptions\AiException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
 class AiClientService
 {
+    public const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
+
+    public const DEFAULT_MODEL = 'openrouter/free';
+
     public function baseUrl(): string
     {
-        $base = rtrim(trim((string) config('ai.base_url', 'https://ai.miksoftwarecol.com')), '/');
+        $base = rtrim(trim((string) config('ai.base_url', self::DEFAULT_BASE_URL)), '/');
 
         if ($base === '') {
-            $base = 'https://ai.miksoftwarecol.com';
-        }
-
-        if (str_ends_with($base, '/v1')) {
-            $base = substr($base, 0, -3);
+            return self::DEFAULT_BASE_URL;
         }
 
         return $base;
@@ -39,7 +40,9 @@ class AiClientService
 
     public function defaultModel(): string
     {
-        return trim((string) config('ai.default_model', ''));
+        $model = trim((string) config('ai.default_model', self::DEFAULT_MODEL));
+
+        return $model !== '' ? $model : self::DEFAULT_MODEL;
     }
 
     public function timeout(): int
@@ -57,7 +60,7 @@ class AiClientService
     public function listModels(bool $forceRefresh = false): array
     {
         if (! $this->isConfigured()) {
-            throw new AiException('La integración de IA no está configurada. Agrega AI_API_KEY en el archivo .env.');
+            throw new AiException('OpenRouter no está configurado. Agrega la clave API desde Configuración del Sistema.');
         }
 
         $cacheKey = 'ai.models.'.md5($this->baseUrl().'|'.$this->apiKey());
@@ -72,13 +75,13 @@ class AiClientService
         }
 
         $modelsTimeout = max(10, (int) config('ai.models_timeout', 30));
+        $modelsEndpoint = $this->endpoint('models');
 
         try {
-            $response = Http::withToken($this->apiKey())
-                ->acceptJson()
+            $response = $this->openRouterClient()
                 ->connectTimeout(min(10, $modelsTimeout))
                 ->timeout($modelsTimeout)
-                ->get($this->baseUrl().'/v1/models');
+                ->get($modelsEndpoint);
         } catch (ConnectionException $exception) {
             throw new AiException($this->connectionErrorMessage($exception));
         } catch (Throwable) {
@@ -94,7 +97,7 @@ class AiClientService
             ? ($payload['data'] ?? $payload['models'] ?? $payload)
             : [];
 
-        $models = [];
+        $models = [self::DEFAULT_MODEL];
 
         if (is_array($list)) {
             foreach ($list as $item) {
@@ -113,11 +116,21 @@ class AiClientService
         }
 
         $models = array_values(array_unique($models));
-        sort($models);
+        usort($models, static function (string $left, string $right): int {
+            if ($left === $right) {
+                return 0;
+            }
 
-        if ($models === []) {
-            throw new AiException('El servicio de IA no devolvió modelos disponibles.');
-        }
+            if ($left === self::DEFAULT_MODEL) {
+                return -1;
+            }
+
+            if ($right === self::DEFAULT_MODEL) {
+                return 1;
+            }
+
+            return strnatcasecmp($left, $right);
+        });
 
         Cache::put($cacheKey, $models, now()->addMinutes($ttl));
 
@@ -134,7 +147,7 @@ class AiClientService
     public function chat(array $messages, string $model = '', ?float $temperature = null): string
     {
         if (! $this->isConfigured()) {
-            throw new AiException('La integración de IA no está configurada. Agrega AI_API_KEY en el archivo .env.');
+            throw new AiException('OpenRouter no está configurado. Agrega la clave API desde Configuración del Sistema.');
         }
 
         $selectedModel = trim($model) !== '' ? trim($model) : $this->defaultModel();
@@ -156,13 +169,13 @@ class AiClientService
         }
 
         $this->extendPhpTimeout();
+        $chatEndpoint = $this->endpoint('chat/completions');
 
         try {
-            $response = Http::withToken($this->apiKey())
-                ->acceptJson()
+            $response = $this->openRouterClient()
                 ->connectTimeout(min(10, $this->timeout()))
                 ->timeout($this->timeout())
-                ->post($this->baseUrl().'/v1/chat/completions', $payload);
+                ->post($chatEndpoint, $payload);
         } catch (ConnectionException $exception) {
             throw new AiException($this->connectionErrorMessage($exception));
         } catch (Throwable) {
@@ -381,18 +394,19 @@ class AiClientService
         $message = $exception->getMessage();
 
         if (str_contains($message, 'cURL error 28') || stripos($message, 'timed out') !== false) {
-            return 'La solicitud al servicio de IA tardó demasiado y se agotó el tiempo de espera. Inténtalo nuevamente o aumenta AI_TIMEOUT en el archivo .env.';
+            return 'OpenRouter tardó demasiado en responder. Inténtalo nuevamente o aumenta el tiempo de espera en Configuración del Sistema.';
         }
 
-        return 'No se pudo conectar con el servicio de IA. Verifica tu conexión a internet y la URL AI_BASE_URL.';
+        return 'No se pudo conectar con OpenRouter. Verifica tu conexión a internet y el endpoint configurado.';
     }
 
     private function friendlyHttpError(int $status): string
     {
         return match (true) {
             $status === 400 => 'El servicio de IA rechazó la solicitud porque el formato no es válido para el modelo seleccionado. Intenta con otro modelo.',
-            $status === 401, $status === 403 => 'La clave de API de IA no es válida o no tiene permisos. Revisa AI_API_KEY en el archivo .env.',
-            $status === 404 => 'El modelo seleccionado o el endpoint de IA no está disponible. Verifica el nombre del modelo e inténtalo de nuevo.',
+            $status === 401, $status === 403 => 'La clave API de OpenRouter no es válida o no tiene permisos. Actualízala desde Configuración del Sistema.',
+            $status === 402 => 'OpenRouter rechazó la solicitud por falta de créditos disponibles. Revisa los límites de tu cuenta o usa el modelo gratuito predeterminado.',
+            $status === 404 => 'El modelo o endpoint configurado no está disponible en OpenRouter. Verifica ambos valores desde Configuración del Sistema.',
             $status === 408 => 'El servicio de IA agotó el tiempo de espera de la solicitud. Inténtalo nuevamente.',
             $status === 409 => 'El servicio de IA está ocupado procesando otra solicitud. Inténtalo nuevamente en unos segundos.',
             $status === 422 => 'El servicio de IA rechazó la solicitud. Revisa el modelo seleccionado e inténtalo de nuevo.',
@@ -400,6 +414,49 @@ class AiClientService
             $status >= 500 => 'El servicio de IA presentó un error temporal. Inténtalo nuevamente en unos minutos.',
             default => 'No se pudo completar la solicitud de IA (HTTP '.$status.'). Inténtalo nuevamente.',
         };
+    }
+
+    /**
+     * @throws AiException
+     */
+    private function endpoint(string $path): string
+    {
+        $base = $this->baseUrl();
+        $parts = parse_url($base);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $hasCredentials = isset($parts['user']) || isset($parts['pass']);
+        $hasUnsafeParts = isset($parts['port'])
+            || isset($parts['query'])
+            || isset($parts['fragment']);
+
+        if (
+            ! is_array($parts)
+            || $scheme !== 'https'
+            || $host !== 'openrouter.ai'
+            || $hasCredentials
+            || $hasUnsafeParts
+        ) {
+            throw new AiException('El endpoint de OpenRouter no es válido. Configura una URL HTTPS oficial desde Configuración del Sistema.');
+        }
+
+        return $base.'/'.ltrim($path, '/');
+    }
+
+    private function openRouterClient(): PendingRequest
+    {
+        $headers = [
+            'X-OpenRouter-Title' => (string) config('app.name', 'Seguimiento de Proyectos'),
+        ];
+        $siteUrl = trim((string) config('app.url', ''));
+
+        if ($siteUrl !== '') {
+            $headers['HTTP-Referer'] = $siteUrl;
+        }
+
+        return Http::withToken($this->apiKey())
+            ->acceptJson()
+            ->withHeaders($headers);
     }
 
     private function extendPhpTimeout(): void

@@ -14,21 +14,23 @@ return [
     |
     */
 
-    'base_url' => rtrim((string) env('AI_BASE_URL', 'https://ai.miksoftwarecol.com'), '/'),
+    'provider' => 'openrouter',
 
-    'api_key' => (string) env('AI_API_KEY', ''),
+    'base_url' => 'https://openrouter.ai/api/v1',
 
-    'default_model' => (string) env('AI_DEFAULT_MODEL', ''),
+    'api_key' => '',
 
-    'timeout' => (int) env('AI_TIMEOUT', 90),
+    'default_model' => 'openrouter/free',
 
-    'models_timeout' => (int) env('AI_MODELS_TIMEOUT', 30),
+    'timeout' => 90,
 
-    'temperature' => (float) env('AI_TEMPERATURE', 0.2),
+    'models_timeout' => 30,
+
+    'temperature' => 0.2,
 
     'max_tokens' => 32768,
 
-    'models_cache_minutes' => (int) env('AI_MODELS_CACHE_MINUTES', 10),
+    'models_cache_minutes' => 10,
 
     /*
     |--------------------------------------------------------------------------

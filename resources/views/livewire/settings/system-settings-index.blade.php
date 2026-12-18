@@ -56,6 +56,161 @@
 
         <x-glass-card padding="p-0" class="shadow-sm">
             <div class="border-b border-[var(--color-glass-border)]/50 px-5 py-4 md:px-6">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-sm font-semibold text-[var(--color-glass-text)]">Integración con OpenRouter</h2>
+                        <p class="mt-0.5 text-xs text-[var(--color-glass-text-muted)]">
+                            Configura la conexión desde la base de datos. El modelo gratuito predeterminado es Free Models Router.
+                        </p>
+                    </div>
+                    <x-glass-badge variant="success">OpenRouter</x-glass-badge>
+                </div>
+            </div>
+
+            <div class="grid gap-5 p-5 md:grid-cols-2 md:p-6">
+                <div>
+                    <label for="ai-base-url" class="mb-1.5 block text-sm font-medium text-[var(--color-glass-text)]">Endpoint de la API</label>
+                    <input
+                        id="ai-base-url"
+                        type="url"
+                        wire:model="aiBaseUrl"
+                        maxlength="500"
+                        placeholder="https://openrouter.ai/api/v1"
+                        autocomplete="url"
+                        class="{{ $inputClass }} {{ $errors->has('aiBaseUrl') ? $inputError : $inputNormal }}"
+                    >
+                    <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
+                        URL base compatible con OpenRouter, sin incluir <code class="font-mono">/chat/completions</code>.
+                    </p>
+                    @error('aiBaseUrl')
+                        <p class="mt-1 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div>
+                    <label for="ai-default-model" class="mb-1.5 block text-sm font-medium text-[var(--color-glass-text)]">Modelo predeterminado</label>
+                    <input
+                        id="ai-default-model"
+                        type="text"
+                        wire:model="aiDefaultModel"
+                        maxlength="200"
+                        placeholder="openrouter/free"
+                        class="{{ $inputClass }} {{ $errors->has('aiDefaultModel') ? $inputError : $inputNormal }}"
+                    >
+                    <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
+                        <code class="font-mono">openrouter/free</code> corresponde a <strong>Free Models Router</strong>.
+                    </p>
+                    @error('aiDefaultModel')
+                        <p class="mt-1 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div class="md:col-span-2">
+                    <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <label for="ai-api-key" class="text-sm font-medium text-[var(--color-glass-text)]">Clave API</label>
+                        @if($aiApiKeyConfigured)
+                            <x-glass-badge variant="success">Clave guardada</x-glass-badge>
+                        @else
+                            <x-glass-badge variant="warning">Sin configurar</x-glass-badge>
+                        @endif
+                    </div>
+                    <input
+                        id="ai-api-key"
+                        type="password"
+                        wire:model="aiApiKey"
+                        maxlength="5000"
+                        autocomplete="new-password"
+                        placeholder="{{ $aiApiKeyConfigured ? 'Déjala vacía para conservar la clave actual' : 'Ingresa tu clave API de OpenRouter' }}"
+                        class="{{ $inputClass }} {{ $errors->has('aiApiKey') ? $inputError : $inputNormal }}"
+                    >
+                    <div class="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <p class="text-xs text-[var(--color-glass-text-muted)]">
+                            La clave se cifra antes de guardarse y nunca vuelve a mostrarse en el navegador.
+                        </p>
+                        @if($aiApiKeyConfigured)
+                            <label class="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--color-glass-danger)]">
+                                <input
+                                    type="checkbox"
+                                    wire:model="clearAiApiKey"
+                                    class="h-4 w-4 rounded border-[var(--color-glass-border)] accent-[var(--color-glass-danger)]"
+                                >
+                                Eliminar clave guardada
+                            </label>
+                        @endif
+                    </div>
+                    @error('aiApiKey')
+                        <p class="mt-1 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div>
+                    <label for="ai-timeout" class="mb-1.5 block text-sm font-medium text-[var(--color-glass-text)]">Tiempo de respuesta (segundos)</label>
+                    <input
+                        id="ai-timeout"
+                        type="number"
+                        min="10"
+                        max="600"
+                        step="1"
+                        wire:model="aiTimeout"
+                        class="{{ $inputClass }} {{ $errors->has('aiTimeout') ? $inputError : $inputNormal }}"
+                    >
+                    @error('aiTimeout')
+                        <p class="mt-1 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div>
+                    <label for="ai-models-timeout" class="mb-1.5 block text-sm font-medium text-[var(--color-glass-text)]">Tiempo de consulta de modelos (segundos)</label>
+                    <input
+                        id="ai-models-timeout"
+                        type="number"
+                        min="10"
+                        max="120"
+                        step="1"
+                        wire:model="aiModelsTimeout"
+                        class="{{ $inputClass }} {{ $errors->has('aiModelsTimeout') ? $inputError : $inputNormal }}"
+                    >
+                    @error('aiModelsTimeout')
+                        <p class="mt-1 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div>
+                    <label for="ai-temperature" class="mb-1.5 block text-sm font-medium text-[var(--color-glass-text)]">Temperatura</label>
+                    <input
+                        id="ai-temperature"
+                        type="number"
+                        min="0"
+                        max="2"
+                        step="0.1"
+                        wire:model="aiTemperature"
+                        class="{{ $inputClass }} {{ $errors->has('aiTemperature') ? $inputError : $inputNormal }}"
+                    >
+                    @error('aiTemperature')
+                        <p class="mt-1 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div>
+                    <label for="ai-models-cache" class="mb-1.5 block text-sm font-medium text-[var(--color-glass-text)]">Caché de modelos (minutos)</label>
+                    <input
+                        id="ai-models-cache"
+                        type="number"
+                        min="1"
+                        max="1440"
+                        step="1"
+                        wire:model="aiModelsCacheMinutes"
+                        class="{{ $inputClass }} {{ $errors->has('aiModelsCacheMinutes') ? $inputError : $inputNormal }}"
+                    >
+                    @error('aiModelsCacheMinutes')
+                        <p class="mt-1 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+            </div>
+        </x-glass-card>
+
+        <x-glass-card padding="p-0" class="shadow-sm">
+            <div class="border-b border-[var(--color-glass-border)]/50 px-5 py-4 md:px-6">
                 <h2 class="text-sm font-semibold text-[var(--color-glass-text)]">Límites de Inteligencia Artificial</h2>
                 <p class="mt-0.5 text-xs text-[var(--color-glass-text-muted)]">
                     Controlan cuánto contenido puede leer la IA y cuánta información puede devolver en una sola generación.
@@ -122,7 +277,7 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
                 <p class="text-xs leading-relaxed text-[#1e3a8a]">
-                    Esta pantalla guarda parámetros operativos. La URL, clave de IA, clave de aplicación y demás secretos permanecen protegidos en las variables del servidor.
+                    Esta pantalla guarda la configuración de OpenRouter en la base de datos. La clave API queda cifrada y no se devuelve al formulario después de guardarla.
                 </p>
             </div>
 

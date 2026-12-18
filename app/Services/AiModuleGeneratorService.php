@@ -24,6 +24,18 @@ use Throwable;
 
 class AiModuleGeneratorService
 {
+    private const DAILY_LOG_MAX_WORK_MINUTES = 8 * 60;
+
+    private const DAILY_LOG_WORKDAY_START = 7 * 60;
+
+    private const DAILY_LOG_WORKDAY_END = 17 * 60;
+
+    private const DAILY_LOG_LUNCH_START = 12 * 60;
+
+    private const DAILY_LOG_LUNCH_END = 14 * 60;
+
+    private const DAILY_LOG_TIME_SLOT = 15;
+
     public const MODULE_PROJECTS = 'projects';
 
     public const MODULE_TASKS = 'tasks';
@@ -391,7 +403,7 @@ class AiModuleGeneratorService
         $tasks = RecordVisibility::apply(Task::query())
             ->with('project:id,code,name')
             ->orderBy('code')
-            ->get(['id', 'project_id', 'code', 'title', 'status']);
+            ->get(['id', 'project_id', 'code', 'title', 'description', 'priority', 'status']);
 
         $systemPrompt = $this->dailyLogsBatchSystemPrompt($project, $projects, $tasks);
         $promptText = trim($prompt);
@@ -418,8 +430,9 @@ class AiModuleGeneratorService
         $payload = $this->unwrapModuleData($response['data']);
 
         $result = $this->normalizeDailyLogsBatch($payload, $userId, $projectId);
+        $result = $this->expandBulkProjectTaskAssignments($result, $promptText, $projects, $tasks, $projectId);
 
-        return $this->expandBulkProjectTaskAssignments($result, $promptText, $projects, $tasks, $projectId);
+        return $this->balanceAndScheduleDailyLogItems($result, $tasks);
     }
 
     /**
@@ -553,6 +566,18 @@ class AiModuleGeneratorService
                     continue;
                 }
 
+                $totalMinutes = (int) array_sum(array_map(
+                    static fn (array $item): int => max(0, (int) ($item['minutes'] ?? 0)),
+                    $day['items'],
+                ));
+
+                if ($totalMinutes > self::DAILY_LOG_MAX_WORK_MINUTES) {
+                    $validator->errors()->add(
+                        "days.{$dayIndex}.items",
+                        'Un día no puede superar las 8 horas trabajadas. La propuesta tiene '.$totalMinutes.' minutos.',
+                    );
+                }
+
                 foreach ($day['items'] as $itemIndex => $item) {
                     if (
                         $item['start_time'] !== null
@@ -562,6 +587,20 @@ class AiModuleGeneratorService
                         $validator->errors()->add(
                             "days.{$dayIndex}.items.{$itemIndex}.end_time",
                             'La hora fin debe ser igual o posterior a la hora de inicio.',
+                        );
+                    }
+
+                    if ($item['start_time'] !== null && (string) $item['start_time'] < '07:00') {
+                        $validator->errors()->add(
+                            "days.{$dayIndex}.items.{$itemIndex}.start_time",
+                            'La hora de inicio no puede ser anterior a las 07:00.',
+                        );
+                    }
+
+                    if ($item['end_time'] !== null && (string) $item['end_time'] > '17:00') {
+                        $validator->errors()->add(
+                            "days.{$dayIndex}.items.{$itemIndex}.end_time",
+                            'La hora fin no puede ser posterior a las 17:00.',
                         );
                     }
                 }
@@ -2014,6 +2053,192 @@ JSON,
     }
 
     /**
+     * @param  array{days: array<int, array<string, mixed>>, task_updates: array<int, array<string, mixed>>}  $result
+     * @param  Collection<int, Task>  $tasks
+     * @return array{days: array<int, array<string, mixed>>, task_updates: array<int, array<string, mixed>>}
+     */
+    private function balanceAndScheduleDailyLogItems(array $result, Collection $tasks): array
+    {
+        $days = is_array($result['days'] ?? null) ? $result['days'] : [];
+        $tasksById = $tasks->keyBy(static fn (Task $task): int => (int) $task->id);
+
+        foreach ($days as $dayIndex => $day) {
+            if (
+                ! is_array($day)
+                || (bool) ($day['isNonWorkingDay'] ?? false)
+                || ! is_array($day['items'] ?? null)
+                || $day['items'] === []
+            ) {
+                continue;
+            }
+
+            $durations = $this->allocateDailyLogDurations($day['items'], $tasksById);
+            $cursor = self::DAILY_LOG_WORKDAY_START;
+
+            foreach ($day['items'] as $itemIndex => $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+
+                if ($cursor >= self::DAILY_LOG_LUNCH_START && $cursor < self::DAILY_LOG_LUNCH_END) {
+                    $cursor = self::DAILY_LOG_LUNCH_END;
+                }
+
+                $minutes = max(1, min(self::DAILY_LOG_MAX_WORK_MINUTES, (int) ($durations[$itemIndex] ?? 0)));
+                $end = min(self::DAILY_LOG_WORKDAY_END, $cursor + $minutes);
+
+                if ($end <= $cursor) {
+                    continue;
+                }
+
+                $days[$dayIndex]['items'][$itemIndex]['start_time'] = $this->formatDailyLogTime($cursor);
+                $days[$dayIndex]['items'][$itemIndex]['end_time'] = $this->formatDailyLogTime($end);
+                $days[$dayIndex]['items'][$itemIndex]['minutes'] = $end - $cursor;
+                $days[$dayIndex]['items'][$itemIndex]['manual_minutes'] = false;
+                $cursor = $end;
+            }
+        }
+
+        return [
+            'days' => array_values($days),
+            'task_updates' => is_array($result['task_updates'] ?? null)
+                ? array_values($result['task_updates'])
+                : [],
+        ];
+    }
+
+    /**
+     * @param  array<int|string, mixed>  $items
+     * @param  Collection<int, Task>  $tasksById
+     * @return array<int|string, int>
+     */
+    private function allocateDailyLogDurations(array $items, Collection $tasksById): array
+    {
+        $itemIndexes = array_keys($items);
+        $itemCount = count($itemIndexes);
+
+        if ($itemCount === 0) {
+            return [];
+        }
+
+        $slotMinutes = $itemCount <= intdiv(self::DAILY_LOG_MAX_WORK_MINUTES, self::DAILY_LOG_TIME_SLOT)
+            ? self::DAILY_LOG_TIME_SLOT
+            : max(1, intdiv(self::DAILY_LOG_MAX_WORK_MINUTES, $itemCount));
+        $requestedMinutes = 0;
+        $weights = [];
+
+        foreach ($itemIndexes as $itemIndex) {
+            $item = is_array($items[$itemIndex] ?? null) ? $items[$itemIndex] : [];
+            $requested = max(0, (int) ($item['minutes'] ?? 0));
+            $requestedMinutes += $requested;
+
+            $taskId = $item['task_id'] ?? null;
+            $task = is_numeric($taskId) ? $tasksById->get((int) $taskId) : null;
+            $weights[$itemIndex] = $this->dailyLogComplexityWeight($item, $task instanceof Task ? $task : null);
+        }
+
+        $minimumMinutes = min(self::DAILY_LOG_MAX_WORK_MINUTES, $itemCount * $slotMinutes);
+        $targetMinutes = max($minimumMinutes, min(self::DAILY_LOG_MAX_WORK_MINUTES, $requestedMinutes));
+        $maximumSlots = intdiv(self::DAILY_LOG_MAX_WORK_MINUTES, $slotMinutes);
+        $slotCount = min($maximumSlots, max($itemCount, (int) round($targetMinutes / $slotMinutes)));
+        $extraSlots = max(0, $slotCount - $itemCount);
+        $weightTotal = array_sum($weights);
+        $allocations = [];
+        $remainders = [];
+
+        foreach ($itemIndexes as $itemIndex) {
+            $allocations[$itemIndex] = 1;
+            $exactShare = $weightTotal > 0
+                ? $extraSlots * ($weights[$itemIndex] / $weightTotal)
+                : ($itemCount > 0 ? $extraSlots / $itemCount : 0);
+            $extra = (int) floor($exactShare);
+            $allocations[$itemIndex] += $extra;
+            $remainders[$itemIndex] = $exactShare - $extra;
+        }
+
+        $unassignedSlots = $slotCount - array_sum($allocations);
+        usort($itemIndexes, function (int|string $left, int|string $right) use ($remainders): int {
+            $comparison = $remainders[$right] <=> $remainders[$left];
+
+            return $comparison !== 0
+                ? $comparison
+                : ((int) $left <=> (int) $right);
+        });
+
+        while ($unassignedSlots > 0 && $itemIndexes !== []) {
+            foreach ($itemIndexes as $itemIndex) {
+                if ($unassignedSlots === 0) {
+                    break;
+                }
+
+                $allocations[$itemIndex]++;
+                $unassignedSlots--;
+            }
+        }
+
+        $durations = [];
+
+        foreach ($allocations as $itemIndex => $slots) {
+            $durations[$itemIndex] = (int) $slots * $slotMinutes;
+        }
+
+        return $durations;
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function dailyLogComplexityWeight(array $item, ?Task $task): float
+    {
+        $activity = $this->str($item['activity'] ?? '');
+        $text = $this->normalizeMatchText(implode(' ', array_filter([
+            $activity,
+            $task?->title,
+            $task?->description,
+        ], static fn (mixed $value): bool => is_string($value) && trim($value) !== '')));
+        $priorityWeight = match ($task?->priority) {
+            Task::PRIORITY_HIGH => 1.35,
+            Task::PRIORITY_MEDIUM => 1.15,
+            default => 1.0,
+        };
+        $complexityKeywords = [
+            'api',
+            'arquitectura',
+            'autenticacion',
+            'autorizacion',
+            'base de datos',
+            'despliegue',
+            'integracion',
+            'migracion',
+            'modulo',
+            'optimiza',
+            'refactor',
+            'reporte',
+            'seguridad',
+            'prueba',
+        ];
+        $keywordMatches = 0;
+
+        foreach ($complexityKeywords as $keyword) {
+            if ($this->normalizedTextContains($text, $keyword)) {
+                $keywordMatches++;
+            }
+        }
+
+        $contentWeight = 1
+            + min(0.35, Str::length($text) / 3000)
+            + min(0.75, $keywordMatches * 0.15);
+        $durationEvidence = max(0.75, min(1.75, max(0, (int) ($item['minutes'] ?? 0)) / 60));
+
+        return max(0.75, min(3.5, $priorityWeight * $contentWeight * $durationEvidence));
+    }
+
+    private function formatDailyLogTime(int $minutes): string
+    {
+        return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
+    }
+
+    /**
      * @param  Collection<int, Project>  $projects
      * @param  array<int, int>  $workingDayIndexes
      * @param  array<int, array<string, mixed>>  $days
@@ -3452,7 +3677,10 @@ Reglas obligatorias:
 - Agrupa la narración por día calendario. Si se mencionan días de la semana, usa las fechas de la semana actual si ya ocurrieron o las de la semana anterior si el texto habla de "la semana pasada"; si hay ambigüedad, usa la fecha más coherente con el contexto. No inventes días que no se mencionen.
 - Usa fechas YYYY-MM-DD y horas HH:MM en formato de 24 horas.
 - Cada día laboral debe incluir al menos un bloque en "items" con "activity" y "minutes" mayor que 0. Si un día tiene varios proyectos o tareas, crea un bloque distinto por actividad.
-- "minutes" es la duración en minutos (por ejemplo, 2 horas = 120). Si indicas start_time y end_time, minutes debe coincidir con esa diferencia. Si el usuario da horas totales sin horario, reparte los minutos entre los bloques correspondientes u obtén el total indicado.
+- "minutes" es la duración en minutos (por ejemplo, 2 horas = 120). Si indicas start_time y end_time, minutes debe coincidir con esa diferencia. Si el usuario da horas totales sin horario, reparte los minutos entre los bloques correspondientes o ajusta el total indicado.
+- Ningún día puede superar 480 minutos (8 horas) trabajadas. La suma de todos sus bloques debe cumplir ese límite aunque el usuario mencione varias actividades o proyectos durante el mismo día.
+- Usa bloques razonables, normalmente de 15 minutos o más, y distribuye el tiempo según la complejidad aparente: una tarea compleja recibe más tiempo que una actividad simple, sin inventar bloques de 5 minutos o asignaciones desproporcionadas.
+- Asigna horarios secuenciales dentro del rango 07:00–17:00, empezando en 07:00 cuando haya trabajo. No superpongas bloques ni generes horas fuera de ese rango; puedes reservar la franja aproximada 12:00–14:00 como descanso cuando la jornada lo permita.
 - Si el usuario no indica horas para una actividad laboral, asigna una duración estimada razonable (mínimo 15 minutos) para que el día quede completo.
 - Asigna "project_code" y "task_code" solo si aparecen en los catálogos. Si una tarea mencionada no existe en el catálogo, deja "task_code": null y describe el trabajo en "activity"; no inventes códigos ni IDs.
 - Para actividades no ligadas a una tarea (por ejemplo reuniones, capacitaciones o coordinación), usa "task_code": null y conserva el proyecto si se identifica o déjalo null. Aun así deben tener "activity" y "minutes".

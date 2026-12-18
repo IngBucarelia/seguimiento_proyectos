@@ -597,7 +597,7 @@
                                     const query = this.search.trim().toLowerCase();
                                     this.filteredModels = query === ''
                                         ? this.models
-                                        : this.models.filter(model => model.toLowerCase().includes(query));
+                                        : this.models.filter(model => (model === 'openrouter/free' ? 'Free Models Router' : model).toLowerCase().includes(query));
                                 },
                                 selectModel(model) {
                                     this.selected = model;
@@ -646,7 +646,7 @@
                                     'border-[var(--color-glass-border)]': !open,
                                 }"
                             >
-                                <span x-text="selected === '' ? 'Seleccionar modelo' : selected" class="truncate"></span>
+                                <span x-text="selected === '' ? 'Seleccionar modelo' : (selected === 'openrouter/free' ? 'Free Models Router' : selected)" class="truncate"></span>
                                 <svg class="w-4 h-4 text-[var(--color-glass-text-muted)]" x-bind:class="{'rotate-180': open}" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
                                 </svg>
@@ -688,7 +688,7 @@
                                         <div
                                             role="option"
                                             @click.stop="selectModel(m)"
-                                            x-text="m"
+                                            x-text="m === 'openrouter/free' ? 'Free Models Router' : m"
                                             class="px-3 py-2 text-xs cursor-pointer hover:bg-[var(--color-glass-primary)]/10 text-[var(--color-glass-text)] transition-colors"
                                             x-bind:class="{
                                                 'bg-[var(--color-glass-primary)]/20 text-[var(--color-glass-primary)] font-medium': m === selected,

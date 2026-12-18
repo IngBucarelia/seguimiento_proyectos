@@ -830,13 +830,17 @@ class ModuleAiGeneratorModal extends Component
             $models = $this->aiClient->listModels($forceRefresh);
         } catch (AiException $exception) {
             $this->models = [];
+            $this->model = $this->aiClient->defaultModel();
             $this->modelsError = $exception->getMessage();
+            session([self::SESSION_MODEL => $this->model]);
 
             return;
         } catch (Throwable $exception) {
             report($exception);
             $this->models = [];
+            $this->model = $this->aiClient->defaultModel();
             $this->modelsError = 'No se pudo consultar el listado de modelos de IA. Inténtalo nuevamente.';
+            session([self::SESSION_MODEL => $this->model]);
 
             return;
         }
