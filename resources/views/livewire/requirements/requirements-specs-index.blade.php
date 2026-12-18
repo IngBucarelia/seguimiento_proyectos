@@ -420,7 +420,7 @@
 
                         <div>
                             <label for="spec-project" class="{{ $labelClass }}">Proyecto <span class="text-[var(--color-glass-danger)]" aria-hidden="true">*</span></label>
-                            <select id="spec-project" wire:model="projectId" required class="{{ $inputClass }} {{ $errors->has('projectId') ? $inputError : $inputNormal }}" @error('projectId') aria-invalid="true" @enderror>
+                            <select id="spec-project" wire:model.live="projectId" required class="{{ $inputClass }} {{ $errors->has('projectId') ? $inputError : $inputNormal }}" @error('projectId') aria-invalid="true" @enderror>
                                 <option value="">Selecciona un proyecto...</option>
                                 @foreach($projects as $project)
                                     <option value="{{ $project->id }}">[{{ $project->code }}] {{ $project->name }}</option>

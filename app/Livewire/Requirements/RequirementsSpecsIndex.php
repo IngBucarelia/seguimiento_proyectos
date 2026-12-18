@@ -133,13 +133,23 @@ class RequirementsSpecsIndex extends Component
         }
     }
 
+    public function updatedProjectId(): void
+    {
+        $this->sourceMeetingMinuteId = null;
+        $this->resetValidation('sourceMeetingMinuteId');
+    }
+
     public function updatedSourceMeetingMinuteId(mixed $value): void
     {
         if (! is_numeric($value) || trim($this->sourceDocumentLabel) !== '') {
             return;
         }
 
-        $minute = RecordVisibility::apply(MeetingMinute::query())->find((int) $value);
+        $minute = is_numeric($this->projectId)
+            ? RecordVisibility::apply(MeetingMinute::query())
+                ->where('project_id', (int) $this->projectId)
+                ->find((int) $value)
+            : null;
 
         if ($minute !== null) {
             $this->sourceDocumentLabel = Str::limit(
@@ -582,10 +592,13 @@ class RequirementsSpecsIndex extends Component
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'color']);
 
-        $meetingMinutes = RecordVisibility::apply(MeetingMinute::query())
-            ->orderByDesc('meeting_date')
-            ->orderByDesc('id')
-            ->get(['id', 'code', 'title', 'meeting_date', 'project_id']);
+        $meetingMinutes = is_numeric($this->projectId)
+            ? RecordVisibility::apply(MeetingMinute::query())
+                ->where('project_id', (int) $this->projectId)
+                ->orderByDesc('meeting_date')
+                ->orderByDesc('id')
+                ->get(['id', 'code', 'title', 'meeting_date', 'project_id'])
+            : collect();
 
         $statusCounts = RecordVisibility::apply(SoftwareRequirementSpec::query())
             ->selectRaw('status, COUNT(*) as aggregate')
@@ -659,6 +672,7 @@ class RequirementsSpecsIndex extends Component
                 'integer',
                 Rule::exists('meeting_minutes', 'id')
                     ->whereNull('deleted_at')
+                    ->where('project_id', (int) $this->projectId)
                     ->where(fn ($query) => RecordVisibility::apply($query)),
             ],
             'title' => ['required', 'string', 'max:200'],
@@ -727,7 +741,7 @@ class RequirementsSpecsIndex extends Component
             'code.unique' => 'Ya existe un documento ERS con este código.',
             'projectId.required' => 'Selecciona el proyecto del documento.',
             'projectId.exists' => 'El proyecto seleccionado no existe o fue eliminado.',
-            'sourceMeetingMinuteId.exists' => 'El acta de reunión seleccionada no existe o fue eliminada.',
+            'sourceMeetingMinuteId.exists' => 'El acta de reunión seleccionada no existe, fue eliminada o no pertenece al proyecto elegido.',
             'title.required' => 'El título del documento es obligatorio.',
             'title.max' => 'El título no puede superar los 200 caracteres.',
             'subtitle.max' => 'El subtítulo no puede superar los 220 caracteres.',
