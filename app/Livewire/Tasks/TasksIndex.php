@@ -261,40 +261,63 @@ class TasksIndex extends Component
         }
     }
 
-    #[On('confirm-delete-task')]
     public function confirmDelete(int $taskId): void
     {
         $task = Task::query()->findOrFail($taskId);
 
         Gate::authorize('delete', $task);
 
-        $this->dispatch('show-delete-confirmation', [
-            'taskId' => $task->id,
-            'code' => $task->code,
-            'title' => $task->title,
-        ]);
+        $code = e($task->code);
+        $title = e($task->title);
+
+        $this->dispatch(
+            'confirm-delete',
+            id: $task->id,
+            model: 'task',
+            title: '¿Eliminar tarea?',
+            text: "La tarea <strong>{$code}</strong> — <strong>{$title}</strong> se eliminará del listado. Esta acción es una eliminación lógica.",
+        );
     }
 
-    #[On('delete-task')]
-    public function delete(int $taskId): void
+    #[On('confirmed-delete')]
+    public function handleConfirmedDelete(int|string|null $id = null, ?string $model = null): void
     {
-        try {
-            $task = Task::query()->findOrFail($taskId);
-
-            Gate::authorize('delete', $task);
-
-            $task->delete();
-
-            $this->dispatch('toast', [
-                'type' => 'success',
-                'message' => 'Tarea eliminada exitosamente',
-            ]);
-        } catch (Throwable $e) {
-            $this->dispatch('toast', [
-                'type' => 'error',
-                'message' => 'Error al eliminar la tarea',
-            ]);
+        if ($model !== 'task' || ! is_numeric($id)) {
+            return;
         }
+
+        $task = Task::query()->find((int) $id);
+
+        if ($task === null) {
+            $this->dispatch('toast', type: 'error', message: 'La tarea ya no existe o fue eliminada.');
+
+            return;
+        }
+
+        Gate::authorize('delete', $task);
+
+        $taskId = $task->id;
+        $taskCode = $task->code;
+
+        $task->delete();
+
+        if ($this->viewingTaskId === $taskId) {
+            $this->showDetailModal = false;
+            $this->viewingTaskId = null;
+        }
+
+        if ($this->editingTaskId === $taskId) {
+            $this->showFormModal = false;
+            $this->resetForm();
+        }
+
+        $this->resetPage();
+
+        $this->dispatch(
+            'toast',
+            type: 'success',
+            message: "Tarea «{$taskCode}» eliminada correctamente.",
+        );
     }
 
     private function resetForm(): void

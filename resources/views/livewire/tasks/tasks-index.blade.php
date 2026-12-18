@@ -83,19 +83,23 @@
     {{-- KPIs --}}
     <div class="grid grid-cols-2 gap-4 md:grid-cols-5">
         @foreach($kpis as $kpi)
-            <x-glass-card class="relative overflow-hidden">
-                <div class="flex items-start justify-between">
-                    <div>
-                        <p class="text-xs uppercase tracking-wide font-semibold text-glass-600 dark:text-glass-400 mb-1">
-                            {{ $kpi['label'] }}
-                        </p>
-                        <div class="text-3xl font-bold text-glass-800 dark:text-glass-100">
-                            {{ $kpi['value'] }}
-                        </div>
-                        <p class="text-xs text-glass-600 dark:text-glass-400 mt-1">
-                            {{ $kpi['hint'] }}
-                        </p>
+            <x-glass-card class="group relative overflow-hidden">
+                <div
+                    class="pointer-events-none absolute -right-5 -top-5 h-20 w-20 rounded-full opacity-[0.08] blur-xl transition-transform duration-300 group-hover:scale-125"
+                    style="background-color: {{ $kpi['color'] }}"
+                    aria-hidden="true"
+                ></div>
+                <div class="relative">
+                    <div class="mb-4 h-1 w-9 rounded-full" style="background-color: {{ $kpi['color'] }}" aria-hidden="true"></div>
+                    <p class="text-[11px] font-bold uppercase tracking-[0.08em] text-glass-600 dark:text-glass-400">
+                        {{ $kpi['label'] }}
+                    </p>
+                    <div class="mt-1 text-3xl font-bold tracking-tight text-glass-800 dark:text-glass-100">
+                        {{ $kpi['value'] }}
                     </div>
+                    <p class="mt-1 text-xs text-glass-600 dark:text-glass-400">
+                        {{ $kpi['hint'] }}
+                    </p>
                 </div>
             </x-glass-card>
         @endforeach
@@ -179,36 +183,31 @@
     {{-- Grid de Tareas (Diseño tipo Cards) --}}
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         @forelse($tasks as $task)
-            <div wire:key="task-card-{{ $task->id }}" class="glass rounded-[1.3rem] border border-[var(--color-glass-border)] hover:shadow-lg transition-all duration-300 p-6 relative" style="overflow: visible;">
-                {{-- Header con código y proyecto --}}
-                <div class="flex items-start justify-between mb-3">
-                    <div class="flex-1 min-w-0">
-                        <div class="font-mono text-sm font-bold text-glass-800 dark:text-glass-100 mb-1">
-                            {{ $task->code }}
-                        </div>
-                        @if($task->project)
-                            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium text-white"
-                                  style="background-color: {{ $task->project->color }}">
-                                [{{ $task->project->code }}] {{ $task->project->name }}
-                            </span>
-                        @endif
-                        @if($task->linked_requirement)
-                            <span class="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-300">
-                                <span>{{ $task->linked_requirement['code'] }}</span>
-                                <span class="truncate">{{ $task->linked_requirement['name'] ?? $task->linked_requirement['type_label'] }}</span>
-                            </span>
-                        @endif
-                    </div>
-                    
-                    {{-- Menú de acciones --}}
-                    <div class="flex items-center gap-1 ml-2">
+            <article
+                wire:key="task-card-{{ $task->id }}"
+                class="group relative flex h-full flex-col overflow-hidden rounded-[1.4rem] border border-white/80 bg-white/70 p-5 shadow-[0_10px_30px_rgba(15,23,42,0.07)] backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:border-slate-200/90 hover:shadow-[0_18px_45px_rgba(15,23,42,0.12)] dark:border-slate-700/60 dark:bg-slate-900/65"
+            >
+                <div
+                    class="absolute inset-x-0 top-0 h-1 opacity-80"
+                    style="background: linear-gradient(90deg, {{ $task->project?->color ?? '#2563eb' }}, transparent 72%)"
+                    aria-hidden="true"
+                ></div>
+
+                {{-- Header con código y acciones --}}
+                <div class="flex items-start justify-between gap-3">
+                    <span class="inline-flex rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1 font-mono text-[11px] font-bold tracking-[0.08em] text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200">
+                        {{ $task->code }}
+                    </span>
+
+                    <div class="flex items-center gap-1">
                         <button
                             type="button"
                             wire:click="openDetailModal({{ $task->id }})"
-                            class="p-1.5 rounded-lg text-glass-600 dark:text-glass-400 hover:bg-glass-200/50 dark:hover:bg-glass-700/30 transition-colors"
+                            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-400 transition-all hover:border-blue-100 hover:bg-blue-50 hover:text-blue-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:border-blue-900/60 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
                             title="Ver detalle"
+                            aria-label="Ver detalle de {{ $task->title }}"
                         >
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                             </svg>
@@ -216,20 +215,22 @@
                         <button
                             type="button"
                             wire:click="openEditModal({{ $task->id }})"
-                            class="p-1.5 rounded-lg text-glass-600 dark:text-glass-400 hover:bg-amber-100 dark:hover:bg-amber-900/30 hover:text-amber-600 transition-colors"
+                            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-400 transition-all hover:border-amber-100 hover:bg-amber-50 hover:text-amber-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:hover:border-amber-900/60 dark:hover:bg-amber-950/40 dark:hover:text-amber-300"
                             title="Editar"
+                            aria-label="Editar {{ $task->title }}"
                         >
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                             </svg>
                         </button>
                         <button
                             type="button"
-                            wire:click="$dispatch('confirm-delete-task', { taskId: {{ $task->id }} })"
-                            class="p-1.5 rounded-lg text-glass-600 dark:text-glass-400 hover:bg-red-100 dark:hover:bg-red-900/30 hover:text-red-600 transition-colors"
+                            wire:click="confirmDelete({{ $task->id }})"
+                            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-400 transition-all hover:border-red-100 hover:bg-red-50 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:border-red-900/60 dark:hover:bg-red-950/40 dark:hover:text-red-300"
                             title="Eliminar"
+                            aria-label="Eliminar {{ $task->title }}"
                         >
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                             </svg>
                         </button>
@@ -237,38 +238,81 @@
                 </div>
 
                 {{-- Título --}}
-                <h3 class="text-base font-semibold text-glass-800 dark:text-glass-100 mb-3 line-clamp-2">
+                <h3 class="mt-4 line-clamp-2 text-[17px] font-bold leading-snug tracking-[-0.015em] text-slate-900 dark:text-white">
                     {{ $task->title }}
                 </h3>
 
                 {{-- Descripción (preview) --}}
                 @if($task->description)
-                    <p class="text-sm text-glass-600 dark:text-glass-400 mb-4 line-clamp-2">
+                    <p class="mt-2 line-clamp-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
                         {{ $task->description }}
                     </p>
                 @endif
 
+                {{-- Proyecto y requerimiento --}}
+                <div class="mt-5 overflow-hidden rounded-2xl border border-slate-200/80 bg-slate-50/70 dark:border-slate-700/70 dark:bg-slate-800/55">
+                    @if($task->project)
+                        <div class="flex items-start gap-3 p-3.5">
+                            <div
+                                class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
+                                style="color: {{ $task->project->color }}; border-color: {{ $task->project->color }}40; background-color: {{ $task->project->color }}12"
+                                aria-hidden="true"
+                            >
+                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+                                </svg>
+                            </div>
+                            <div class="min-w-0">
+                                <p class="text-[10px] font-bold uppercase tracking-[0.13em] text-slate-400 dark:text-slate-500">Proyecto</p>
+                                <p class="mt-0.5 flex items-baseline gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                    <span class="shrink-0 font-mono" style="color: {{ $task->project->color }}">{{ $task->project->code }}</span>
+                                    <span class="min-w-0 truncate" title="{{ $task->project->name }}">{{ $task->project->name }}</span>
+                                </p>
+                            </div>
+                        </div>
+                    @endif
+
+                    @if($task->linked_requirement)
+                        <div class="flex items-start gap-3 border-t border-slate-200/80 p-3.5 dark:border-slate-700/70">
+                            <div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-violet-200/80 bg-violet-50 text-violet-600 dark:border-violet-800/60 dark:bg-violet-950/40 dark:text-violet-300" aria-hidden="true">
+                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6M9 8h2m5-3H8a2 2 0 00-2 2v12a2 2 0 002 2h8a2 2 0 002-2V7l-2-2z" />
+                                </svg>
+                            </div>
+                            <div class="min-w-0">
+                                <p class="text-[10px] font-bold uppercase tracking-[0.13em] text-slate-400 dark:text-slate-500">Requerimiento</p>
+                                <p class="mt-0.5 flex items-baseline gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                    <span class="shrink-0 font-mono text-violet-600 dark:text-violet-300">{{ $task->linked_requirement['code'] }}</span>
+                                    <span class="min-w-0 truncate" title="{{ $task->linked_requirement['name'] ?? $task->linked_requirement['type_label'] }}">
+                                        {{ $task->linked_requirement['name'] ?? $task->linked_requirement['type_label'] }}
+                                    </span>
+                                </p>
+                            </div>
+                        </div>
+                    @endif
+                </div>
+
                 {{-- Badges de estado y prioridad --}}
-                <div class="flex items-center gap-2 mb-3 flex-wrap">
-                    <x-glass-badge :variant="$task->priority_variant" class="text-xs">
+                <div class="mt-4 flex flex-wrap items-center gap-2">
+                    <x-glass-badge :variant="$task->priority_variant" class="px-2.5 text-[11px]">
                         {{ $task->priority_label }}
                     </x-glass-badge>
-                    
+
                     <div class="relative inline-flex shrink-0 items-center">
                         <select
                             x-on:change="$wire.quickUpdateStatus({{ $task->id }}, $event.target.value)"
                             wire:loading.attr="disabled"
-                            wire:target="quickUpdateStatus"
+                            wire:target="quickUpdateStatus({{ $task->id }})"
                             title="Cambiar estado"
                             aria-label="Cambiar estado de la tarea {{ $task->code }}"
-                            class="w-36 cursor-pointer appearance-none rounded-lg py-1 pl-2.5 pr-7 text-xs font-semibold shadow-sm transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] disabled:cursor-wait disabled:opacity-60 {{ $task->status_variant === 'success' ? 'bg-green-500 dark:bg-green-600 text-white hover:bg-green-600 dark:hover:bg-green-700' : ($task->status_variant === 'warning' ? 'bg-amber-500 dark:bg-amber-600 text-white hover:bg-amber-600 dark:hover:bg-amber-700' : ($task->status_variant === 'primary' ? 'bg-blue-500 dark:bg-blue-600 text-white hover:bg-blue-600 dark:hover:bg-blue-700' : 'bg-gray-500 dark:bg-gray-600 text-white hover:bg-gray-600 dark:hover:bg-gray-700')) }}"
+                            class="w-36 cursor-pointer appearance-none rounded-full border py-1 pl-3 pr-7 text-[11px] font-bold transition-colors focus:outline-none focus-visible:ring-2 disabled:cursor-wait disabled:opacity-60 {{ $task->status_variant === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 focus-visible:ring-emerald-500 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/60' : ($task->status_variant === 'warning' ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 focus-visible:ring-amber-500 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/60' : ($task->status_variant === 'primary' ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 focus-visible:ring-blue-500 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/60' : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 focus-visible:ring-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700')) }}"
                         >
                             @foreach($statusOptions as $value => $label)
                                 <option value="{{ $value }}" @selected($task->status === $value)>{{ $label }}</option>
                             @endforeach
                         </select>
                         <svg
-                            class="pointer-events-none absolute right-2 h-3 w-3 text-white"
+                            class="pointer-events-none absolute right-2.5 h-3 w-3 text-current opacity-70"
                             fill="none"
                             viewBox="0 0 24 24"
                             stroke="currentColor"
@@ -280,29 +324,34 @@
                 </div>
 
                 {{-- Fecha límite --}}
-                <div class="pt-3 border-t border-glass-200 dark:border-glass-700">
+                <div class="mt-auto pt-5">
                     @if($task->due_date)
-                        <div class="flex items-center gap-2 text-sm">
-                            <svg class="w-4 h-4 {{ $task->is_overdue ? 'text-red-600 dark:text-red-400' : 'text-glass-500 dark:text-glass-500' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                            </svg>
-                            <span class="{{ $task->is_overdue ? 'text-red-600 dark:text-red-400 font-semibold' : 'text-glass-600 dark:text-glass-400' }}">
+                        <div class="flex items-center justify-between gap-3 border-t border-slate-200/80 pt-3.5 text-xs dark:border-slate-700/70">
+                            <div class="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                                <svg class="h-4 w-4 {{ $task->is_overdue ? 'text-red-500' : 'text-slate-400' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                </svg>
+                                <span>Fecha límite</span>
+                            </div>
+                            <span class="font-bold {{ $task->is_overdue ? 'text-red-600 dark:text-red-400' : 'text-slate-700 dark:text-slate-200' }}">
                                 {{ $task->due_date->format('d/m/Y') }}
-                                @if($task->is_overdue)
-                                    <span class="text-xs">(Vencida)</span>
-                                @endif
                             </span>
+                            @if($task->is_overdue)
+                                <span class="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-red-600 dark:bg-red-950/40 dark:text-red-300">
+                                    Vencida
+                                </span>
+                            @endif
                         </div>
                     @else
-                        <div class="flex items-center gap-2 text-sm text-glass-500 dark:text-glass-500">
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <div class="flex items-center gap-2 border-t border-slate-200/80 pt-3.5 text-xs text-slate-400 dark:border-slate-700/70">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                             </svg>
                             <span>Sin fecha límite</span>
                         </div>
                     @endif
                 </div>
-            </div>
+            </article>
         @empty
             <div class="col-span-full">
                 <x-glass-card class="text-center py-12">
@@ -337,423 +386,339 @@
     @endif
 
     {{-- Modal Crear/Editar --}}
-    @if($showFormModal)
-        <div
-            x-data="{ open: @entangle('showFormModal') }"
-            x-show="open"
-            x-cloak
-            @keydown.escape="open = false"
-            class="fixed inset-0 z-50 flex items-center justify-center p-4 md:p-6"
+    <div>
+        <x-glass-modal
+            :title="$editingTaskId ? 'Editar Tarea' : 'Nueva Tarea'"
+            width="max-w-2xl"
+            open-property="showFormModal"
         >
-            <div
-                @click="$wire.set('showFormModal', false)"
-                class="absolute inset-0 bg-black/35 backdrop-blur-sm transition-opacity duration-200"
-                aria-hidden="true"
-            ></div>
+            <form id="task-form" wire:submit="save" class="space-y-4">
+                {{-- Proyecto --}}
+                <div>
+                    <label for="task-project" class="{{ $labelClass }}">
+                        Proyecto <span class="text-red-500">*</span>
+                    </label>
+                    <select
+                        id="task-project"
+                        wire:model.live="projectId"
+                        class="{{ $inputClass }} {{ $errors->has('projectId') ? $inputError : $inputNormal }}"
+                    >
+                        <option value="">Seleccione un proyecto</option>
+                        @foreach($projects as $project)
+                            <option value="{{ $project->id }}">[{{ $project->code }}] {{ $project->name }}</option>
+                        @endforeach
+                    </select>
+                    @error('projectId')
+                        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                    @enderror
+                </div>
 
-            <div
-                @click.stop
-                x-transition:enter="transition ease-out duration-200"
-                x-transition:enter-start="opacity-0 scale-95"
-                x-transition:enter-end="opacity-100 scale-100"
-                x-transition:leave="transition ease-in duration-150"
-                x-transition:leave-start="opacity-100 scale-100"
-                x-transition:leave-end="opacity-0 scale-95"
-                class="relative glass-strong rounded-[1.6rem] border border-[var(--color-glass-border)] shadow-[var(--color-glass-shadow-hover)] w-full max-w-2xl max-h-[90vh] overflow-y-auto"
-            >
-                <div class="p-6">
-                    <div class="flex items-center justify-between mb-4">
-                        <h2 class="text-xl font-bold text-glass-800 dark:text-glass-100">
-                            {{ $editingTaskId ? 'Editar Tarea' : 'Nueva Tarea' }}
-                        </h2>
-                        <button
-                            type="button"
-                            @click="$wire.set('showFormModal', false)"
-                            class="p-2 rounded-lg hover:bg-glass-200/50 dark:hover:bg-glass-700/30 transition-colors"
+                {{-- Requisito ERS --}}
+                <div>
+                    <label for="task-requirement" class="{{ $labelClass }}">
+                        Requisito asociado
+                        <span class="font-normal text-[var(--color-glass-text-muted)]">(opcional)</span>
+                    </label>
+                    <select
+                        id="task-requirement"
+                        wire:key="task-requirement-{{ $projectId ?: 'none' }}"
+                        wire:model="requirementReference"
+                        @disabled($projectId === '' || $requirementGroups === [])
+                        class="{{ $inputClass }} {{ $errors->has('requirementReference') ? $inputError : $inputNormal }} disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                        <option value="">Solo asociar al proyecto</option>
+                        @foreach($requirementGroups as $group)
+                            <optgroup label="{{ $group['label'] }}">
+                                @foreach($group['options'] as $option)
+                                    <option value="{{ $option['value'] }}">{{ $option['label'] }}</option>
+                                @endforeach
+                            </optgroup>
+                        @endforeach
+                    </select>
+                    @if($projectId === '')
+                        <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
+                            Selecciona primero un proyecto para consultar sus requisitos.
+                        </p>
+                    @elseif($requirementGroups === [])
+                        <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
+                            Este proyecto no tiene requisitos funcionales o no funcionales disponibles. Puedes continuar asociando la tarea únicamente al proyecto.
+                        </p>
+                    @else
+                        <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
+                            Selecciona un requisito funcional o no funcional del ERS, o deja la tarea asociada solo al proyecto.
+                        </p>
+                    @endif
+                    @error('requirementReference')
+                        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                {{-- Código --}}
+                <div>
+                    <label for="task-code" class="{{ $labelClass }}">
+                        Código <span class="text-red-500">*</span>
+                    </label>
+                    <input
+                        id="task-code"
+                        type="text"
+                        wire:model="code"
+                        placeholder="PW-1"
+                        class="{{ $inputClass }} {{ $errors->has('code') ? $inputError : $inputNormal }} uppercase"
+                    >
+                    @error('code')
+                        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                {{-- Título --}}
+                <div>
+                    <label for="task-title" class="{{ $labelClass }}">
+                        Título <span class="text-red-500">*</span>
+                    </label>
+                    <input
+                        id="task-title"
+                        type="text"
+                        wire:model="title"
+                        placeholder="Título de la tarea"
+                        class="{{ $inputClass }} {{ $errors->has('title') ? $inputError : $inputNormal }}"
+                    >
+                    @error('title')
+                        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                {{-- Descripción --}}
+                <div>
+                    <label for="task-description" class="{{ $labelClass }}">
+                        Descripción
+                    </label>
+                    <textarea
+                        id="task-description"
+                        wire:model="description"
+                        rows="4"
+                        placeholder="Descripción detallada de la tarea..."
+                        class="{{ $inputClass }} {{ $errors->has('description') ? $inputError : $inputNormal }} resize-none"
+                    ></textarea>
+                    @error('description')
+                        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {{-- Estado --}}
+                    <div>
+                        <label for="task-status" class="{{ $labelClass }}">
+                            Estado <span class="text-red-500">*</span>
+                        </label>
+                        <select
+                            id="task-status"
+                            wire:model="status"
+                            class="{{ $inputClass }} {{ $errors->has('status') ? $inputError : $inputNormal }}"
                         >
-                            <svg class="w-5 h-5 text-glass-600 dark:text-glass-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                            </svg>
-                        </button>
+                            @foreach($statusOptions as $value => $label)
+                                <option value="{{ $value }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                        @error('status')
+                            <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                        @enderror
                     </div>
 
-                    <form wire:submit="save" class="space-y-4">
-                        {{-- Proyecto --}}
-                        <div>
-                            <label for="task-project" class="{{ $labelClass }}">
-                                Proyecto <span class="text-red-500">*</span>
-                            </label>
-                            <select
-                                id="task-project"
-                                wire:model.live="projectId"
-                                class="{{ $inputClass }} {{ $errors->has('projectId') ? $inputError : $inputNormal }}"
-                            >
-                                <option value="">Seleccione un proyecto</option>
-                                @foreach($projects as $project)
-                                    <option value="{{ $project->id }}">[{{ $project->code }}] {{ $project->name }}</option>
-                                @endforeach
-                            </select>
-                            @error('projectId')
-                                <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                            @enderror
-                        </div>
+                    {{-- Prioridad --}}
+                    <div>
+                        <label for="task-priority" class="{{ $labelClass }}">
+                            Prioridad <span class="text-red-500">*</span>
+                        </label>
+                        <select
+                            id="task-priority"
+                            wire:model="priority"
+                            class="{{ $inputClass }} {{ $errors->has('priority') ? $inputError : $inputNormal }}"
+                        >
+                            @foreach($priorityOptions as $value => $label)
+                                <option value="{{ $value }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                        @error('priority')
+                            <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                        @enderror
+                    </div>
 
-                        {{-- Requisito ERS --}}
-                        <div>
-                            <label for="task-requirement" class="{{ $labelClass }}">
-                                Requisito asociado
-                                <span class="font-normal text-[var(--color-glass-text-muted)]">(opcional)</span>
-                            </label>
-                            <select
-                                id="task-requirement"
-                                wire:key="task-requirement-{{ $projectId ?: 'none' }}"
-                                wire:model="requirementReference"
-                                @disabled($projectId === '' || $requirementGroups === [])
-                                class="{{ $inputClass }} {{ $errors->has('requirementReference') ? $inputError : $inputNormal }} disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                <option value="">Solo asociar al proyecto</option>
-                                @foreach($requirementGroups as $group)
-                                    <optgroup label="{{ $group['label'] }}">
-                                        @foreach($group['options'] as $option)
-                                            <option value="{{ $option['value'] }}">{{ $option['label'] }}</option>
-                                        @endforeach
-                                    </optgroup>
-                                @endforeach
-                            </select>
-                            @if($projectId === '')
-                                <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
-                                    Selecciona primero un proyecto para consultar sus requisitos.
-                                </p>
-                            @elseif($requirementGroups === [])
-                                <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
-                                    Este proyecto no tiene requisitos funcionales o no funcionales disponibles. Puedes continuar asociando la tarea únicamente al proyecto.
-                                </p>
-                            @else
-                                <p class="mt-1.5 text-xs text-[var(--color-glass-text-muted)]">
-                                    Selecciona un requisito funcional o no funcional del ERS, o deja la tarea asociada solo al proyecto.
-                                </p>
-                            @endif
-                            @error('requirementReference')
-                                <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                            @enderror
-                        </div>
-
-                        {{-- Código --}}
-                        <div>
-                            <label for="task-code" class="{{ $labelClass }}">
-                                Código <span class="text-red-500">*</span>
-                            </label>
-                            <input
-                                id="task-code"
-                                type="text"
-                                wire:model="code"
-                                placeholder="PW-1"
-                                class="{{ $inputClass }} {{ $errors->has('code') ? $inputError : $inputNormal }} uppercase"
-                            >
-                            @error('code')
-                                <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                            @enderror
-                        </div>
-
-                        {{-- Título --}}
-                        <div>
-                            <label for="task-title" class="{{ $labelClass }}">
-                                Título <span class="text-red-500">*</span>
-                            </label>
-                            <input
-                                id="task-title"
-                                type="text"
-                                wire:model="title"
-                                placeholder="Título de la tarea"
-                                class="{{ $inputClass }} {{ $errors->has('title') ? $inputError : $inputNormal }}"
-                            >
-                            @error('title')
-                                <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                            @enderror
-                        </div>
-
-                        {{-- Descripción --}}
-                        <div>
-                            <label for="task-description" class="{{ $labelClass }}">
-                                Descripción
-                            </label>
-                            <textarea
-                                id="task-description"
-                                wire:model="description"
-                                rows="4"
-                                placeholder="Descripción detallada de la tarea..."
-                                class="{{ $inputClass }} {{ $errors->has('description') ? $inputError : $inputNormal }} resize-none"
-                            ></textarea>
-                            @error('description')
-                                <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                            @enderror
-                        </div>
-
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            {{-- Estado --}}
-                            <div>
-                                <label for="task-status" class="{{ $labelClass }}">
-                                    Estado <span class="text-red-500">*</span>
-                                </label>
-                                <select
-                                    id="task-status"
-                                    wire:model="status"
-                                    class="{{ $inputClass }} {{ $errors->has('status') ? $inputError : $inputNormal }}"
-                                >
-                                    @foreach($statusOptions as $value => $label)
-                                        <option value="{{ $value }}">{{ $label }}</option>
-                                    @endforeach
-                                </select>
-                                @error('status')
-                                    <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                                @enderror
-                            </div>
-
-                            {{-- Prioridad --}}
-                            <div>
-                                <label for="task-priority" class="{{ $labelClass }}">
-                                    Prioridad <span class="text-red-500">*</span>
-                                </label>
-                                <select
-                                    id="task-priority"
-                                    wire:model="priority"
-                                    class="{{ $inputClass }} {{ $errors->has('priority') ? $inputError : $inputNormal }}"
-                                >
-                                    @foreach($priorityOptions as $value => $label)
-                                        <option value="{{ $value }}">{{ $label }}</option>
-                                    @endforeach
-                                </select>
-                                @error('priority')
-                                    <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                                @enderror
-                            </div>
-
-                            {{-- Fecha límite --}}
-                            <div>
-                                <label for="task-due-date" class="{{ $labelClass }}">
-                                    Fecha límite
-                                </label>
-                                <input
-                                    id="task-due-date"
-                                    type="date"
-                                    wire:model="dueDate"
-                                    class="{{ $inputClass }} {{ $errors->has('dueDate') ? $inputError : $inputNormal }}"
-                                >
-                                @error('dueDate')
-                                    <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                                @enderror
-                            </div>
-                        </div>
-
-                        <div class="flex items-center justify-end gap-3 pt-4 border-t border-glass-200 dark:border-glass-700">
-                            <x-glass-button type="button" variant="outline" wire:click="$set('showFormModal', false)">
-                                Cancelar
-                            </x-glass-button>
-                            <x-glass-button type="submit" variant="primary" wire:loading.attr="disabled">
-                                <span wire:loading.remove wire:target="save">
-                                    {{ $editingTaskId ? 'Actualizar' : 'Crear' }} Tarea
-                                </span>
-                                <span wire:loading wire:target="save">
-                                    Guardando...
-                                </span>
-                            </x-glass-button>
-                        </div>
-                    </form>
+                    {{-- Fecha límite --}}
+                    <div>
+                        <label for="task-due-date" class="{{ $labelClass }}">
+                            Fecha límite
+                        </label>
+                        <input
+                            id="task-due-date"
+                            type="date"
+                            wire:model="dueDate"
+                            class="{{ $inputClass }} {{ $errors->has('dueDate') ? $inputError : $inputNormal }}"
+                        >
+                        @error('dueDate')
+                            <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                        @enderror
+                    </div>
                 </div>
-            </div>
-        </div>
-    @endif
+
+            </form>
+
+            <x-slot name="footer">
+                <x-glass-button
+                    type="button"
+                    variant="outline"
+                    wire:click="$set('showFormModal', false)"
+                >
+                    Cancelar
+                </x-glass-button>
+                <x-glass-button
+                    type="submit"
+                    form="task-form"
+                    variant="primary"
+                    wire:loading.attr="disabled"
+                    wire:target="save"
+                >
+                    <span wire:loading.remove wire:target="save">
+                        {{ $editingTaskId ? 'Actualizar' : 'Crear' }} Tarea
+                    </span>
+                    <span wire:loading wire:target="save">
+                        Guardando...
+                    </span>
+                </x-glass-button>
+            </x-slot>
+        </x-glass-modal>
+    </div>
 
     {{-- Modal Ver Detalle --}}
-    @if($showDetailModal && $viewingTask)
-        <div
-            x-data="{ open: @entangle('showDetailModal') }"
-            x-show="open"
-            x-cloak
-            @keydown.escape="open = false"
-            class="fixed inset-0 z-50 flex items-center justify-center p-4 md:p-6"
+    <div>
+        <x-glass-modal
+            :title="$viewingTask ? 'Detalle de Tarea · '.$viewingTask->code : 'Detalle de Tarea'"
+            width="max-w-2xl"
+            open-property="showDetailModal"
         >
-            <div
-                @click="$wire.set('showDetailModal', false)"
-                class="absolute inset-0 bg-black/35 backdrop-blur-sm transition-opacity duration-200"
-                aria-hidden="true"
-            ></div>
-
-            <div
-                @click.stop
-                x-transition:enter="transition ease-out duration-200"
-                x-transition:enter-start="opacity-0 scale-95"
-                x-transition:enter-end="opacity-100 scale-100"
-                x-transition:leave="transition ease-in duration-150"
-                x-transition:leave-start="opacity-100 scale-100"
-                x-transition:leave-end="opacity-0 scale-95"
-                class="relative glass-strong rounded-[1.6rem] border border-[var(--color-glass-border)] shadow-[var(--color-glass-shadow-hover)] w-full max-w-2xl max-h-[90vh] overflow-y-auto"
-            >
-                <div class="p-6">
-                    <div class="flex items-start justify-between mb-4">
-                        <div class="flex-1">
-                            <h2 class="text-xl font-bold text-glass-800 dark:text-glass-100">
-                                Detalle de Tarea
-                            </h2>
-                            <p class="text-sm text-glass-600 dark:text-glass-400 font-mono mt-1">
-                                {{ $viewingTask->code }}
+            @if($viewingTask)
+                <div class="space-y-4">
+                    @if($viewingTask->project)
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
+                                Proyecto
                             </p>
+                            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-white"
+                                  style="background-color: {{ $viewingTask->project->color }}">
+                                [{{ $viewingTask->project->code }}] {{ $viewingTask->project->name }}
+                            </span>
                         </div>
-                        <div class="flex items-center gap-2">
-                            <x-glass-button variant="outline" size="sm" wire:click="editFromDetail">
-                                Editar
-                            </x-glass-button>
-                            <button
-                                type="button"
-                                @click="$wire.set('showDetailModal', false)"
-                                class="p-2 rounded-lg hover:bg-glass-200/50 dark:hover:bg-glass-700/30 transition-colors"
-                            >
-                                <svg class="w-5 h-5 text-glass-600 dark:text-glass-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                                </svg>
-                            </button>
+                    @endif
+
+                    @if($viewingTask->linked_requirement)
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
+                                Requisito asociado
+                            </p>
+                            <div class="rounded-xl border border-violet-200 bg-violet-50/70 p-3 dark:border-violet-800 dark:bg-violet-950/30">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="rounded-md bg-violet-100 px-2 py-1 font-mono text-xs font-bold text-violet-700 dark:bg-violet-900/60 dark:text-violet-200">
+                                        {{ $viewingTask->linked_requirement['code'] }}
+                                    </span>
+                                    <x-glass-badge variant="primary">
+                                        {{ $viewingTask->linked_requirement['type_label'] }}
+                                    </x-glass-badge>
+                                    <span class="text-xs text-glass-500 dark:text-glass-400">
+                                        {{ $viewingTask->linked_requirement['spec_code'] }} · {{ $viewingTask->linked_requirement['spec_version'] }}
+                                    </span>
+                                </div>
+                                @if($viewingTask->linked_requirement['name'])
+                                    <p class="mt-2 text-sm font-semibold text-glass-800 dark:text-glass-100">
+                                        {{ $viewingTask->linked_requirement['name'] }}
+                                    </p>
+                                @endif
+                                @if($viewingTask->linked_requirement['description'])
+                                    <p class="mt-1 text-sm leading-relaxed text-glass-600 dark:text-glass-400">
+                                        {{ $viewingTask->linked_requirement['description'] }}
+                                    </p>
+                                @endif
+                            </div>
                         </div>
+                    @endif
+
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
+                            Título
+                        </p>
+                        <p class="text-base font-medium text-glass-800 dark:text-glass-100">
+                            {{ $viewingTask->title }}
+                        </p>
                     </div>
 
-                    <div class="space-y-4">
-                        @if($viewingTask->project)
-                            <div>
-                                <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
-                                    Proyecto
-                                </p>
-                                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-white"
-                                      style="background-color: {{ $viewingTask->project->color }}">
-                                    [{{ $viewingTask->project->code }}] {{ $viewingTask->project->name }}
-                                </span>
-                            </div>
-                        @endif
+                    @if($viewingTask->description)
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
+                                Descripción
+                            </p>
+                            <p class="text-sm text-glass-700 dark:text-glass-300 whitespace-pre-wrap">
+                                {{ $viewingTask->description }}
+                            </p>
+                        </div>
+                    @endif
 
-                        @if($viewingTask->linked_requirement)
-                            <div>
-                                <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
-                                    Requisito asociado
-                                </p>
-                                <div class="rounded-xl border border-violet-200 bg-violet-50/70 p-3 dark:border-violet-800 dark:bg-violet-950/30">
-                                    <div class="flex flex-wrap items-center gap-2">
-                                        <span class="rounded-md bg-violet-100 px-2 py-1 font-mono text-xs font-bold text-violet-700 dark:bg-violet-900/60 dark:text-violet-200">
-                                            {{ $viewingTask->linked_requirement['code'] }}
-                                        </span>
-                                        <x-glass-badge variant="primary">
-                                            {{ $viewingTask->linked_requirement['type_label'] }}
-                                        </x-glass-badge>
-                                        <span class="text-xs text-glass-500 dark:text-glass-400">
-                                            {{ $viewingTask->linked_requirement['spec_code'] }} · {{ $viewingTask->linked_requirement['spec_version'] }}
-                                        </span>
-                                    </div>
-                                    @if($viewingTask->linked_requirement['name'])
-                                        <p class="mt-2 text-sm font-semibold text-glass-800 dark:text-glass-100">
-                                            {{ $viewingTask->linked_requirement['name'] }}
-                                        </p>
-                                    @endif
-                                    @if($viewingTask->linked_requirement['description'])
-                                        <p class="mt-1 text-sm leading-relaxed text-glass-600 dark:text-glass-400">
-                                            {{ $viewingTask->linked_requirement['description'] }}
-                                        </p>
-                                    @endif
-                                </div>
-                            </div>
-                        @endif
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
+                                Estado
+                            </p>
+                            <x-glass-badge :variant="$viewingTask->status_variant">
+                                {{ $viewingTask->status_label }}
+                            </x-glass-badge>
+                        </div>
 
                         <div>
                             <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
-                                Título
+                                Prioridad
                             </p>
-                            <p class="text-base font-medium text-glass-800 dark:text-glass-100">
-                                {{ $viewingTask->title }}
-                            </p>
+                            <x-glass-badge :variant="$viewingTask->priority_variant">
+                                {{ $viewingTask->priority_label }}
+                            </x-glass-badge>
                         </div>
-
-                        @if($viewingTask->description)
-                            <div>
-                                <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
-                                    Descripción
-                                </p>
-                                <p class="text-sm text-glass-700 dark:text-glass-300 whitespace-pre-wrap">
-                                    {{ $viewingTask->description }}
-                                </p>
-                            </div>
-                        @endif
-
-                        <div class="grid grid-cols-2 gap-4">
-                            <div>
-                                <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
-                                    Estado
-                                </p>
-                                <x-glass-badge :variant="$viewingTask->status_variant">
-                                    {{ $viewingTask->status_label }}
-                                </x-glass-badge>
-                            </div>
-
-                            <div>
-                                <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
-                                    Prioridad
-                                </p>
-                                <x-glass-badge :variant="$viewingTask->priority_variant">
-                                    {{ $viewingTask->priority_label }}
-                                </x-glass-badge>
-                            </div>
-                        </div>
-
-                        @if($viewingTask->due_date)
-                            <div>
-                                <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
-                                    Fecha límite
-                                </p>
-                                <p class="text-sm {{ $viewingTask->is_overdue ? 'text-red-600 dark:text-red-400 font-semibold' : 'text-glass-700 dark:text-glass-300' }}">
-                                    {{ $viewingTask->due_date->format('d/m/Y') }}
-                                    @if($viewingTask->is_overdue)
-                                        (Vencida)
-                                    @endif
-                                </p>
-                            </div>
-                        @endif
-
-                        @if($viewingTask->completed_at)
-                            <div>
-                                <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
-                                    Fecha de completado
-                                </p>
-                                <p class="text-sm text-glass-700 dark:text-glass-300">
-                                    {{ $viewingTask->completed_at->format('d/m/Y H:i') }}
-                                </p>
-                            </div>
-                        @endif
                     </div>
-                </div>
-            </div>
-        </div>
-    @endif
-</div>
 
-@push('scripts')
-<script>
-document.addEventListener('livewire:initialized', () => {
-    Livewire.on('show-delete-confirmation', (event) => {
-        const data = event[0] || event;
-        
-        Swal.fire({
-            title: '¿Eliminar tarea?',
-            html: `<p class="text-sm text-gray-600">Se eliminará la tarea:</p>
-                   <p class="font-mono font-semibold text-gray-900 mt-2">${data.code}</p>
-                   <p class="text-gray-700">${data.title}</p>`,
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonColor: '#dc2626',
-            cancelButtonColor: '#6b7280',
-            confirmButtonText: 'Sí, eliminar',
-            cancelButtonText: 'Cancelar',
-            reverseButtons: true
-        }).then((result) => {
-            if (result.isConfirmed) {
-                Livewire.dispatch('delete-task', { taskId: data.taskId });
-            }
-        });
-    });
-});
-</script>
-@endpush
+                    @if($viewingTask->due_date)
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
+                                Fecha límite
+                            </p>
+                            <p class="text-sm {{ $viewingTask->is_overdue ? 'text-red-600 dark:text-red-400 font-semibold' : 'text-glass-700 dark:text-glass-300' }}">
+                                {{ $viewingTask->due_date->format('d/m/Y') }}
+                                @if($viewingTask->is_overdue)
+                                    (Vencida)
+                                @endif
+                            </p>
+                        </div>
+                    @endif
+
+                    @if($viewingTask->completed_at)
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wider text-glass-600 dark:text-glass-400 mb-1">
+                                Fecha de completado
+                            </p>
+                            <p class="text-sm text-glass-700 dark:text-glass-300">
+                                {{ $viewingTask->completed_at->format('d/m/Y H:i') }}
+                            </p>
+                        </div>
+                    @endif
+                </div>
+            @else
+                <p class="text-sm text-[var(--color-glass-text-muted)]">No se encontró la información de la tarea.</p>
+            @endif
+
+            <x-slot name="footer">
+                <x-glass-button variant="ghost" type="button" wire:click="$set('showDetailModal', false)">
+                    Cerrar
+                </x-glass-button>
+                @if($viewingTask)
+                    <x-glass-button variant="primary" type="button" wire:click="editFromDetail">
+                        Editar
+                    </x-glass-button>
+                @endif
+            </x-slot>
+        </x-glass-modal>
+    </div>
+</div>
