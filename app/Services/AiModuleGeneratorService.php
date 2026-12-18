@@ -147,24 +147,46 @@ class AiModuleGeneratorService
 
         $project = $projectId !== null ? Project::query()->find($projectId) : null;
 
-        $systemPrompt = $this->moduleSystemPrompt($module, $project);
+        $systemPrompt = $this->moduleSystemPrompt($module, $project, $contextText);
         $userContent = 'Solicitud del usuario:'."\n".trim($prompt);
 
         if (trim($contextText) !== '') {
             $userContent .= "\n\nContexto de archivos adjuntos:"."\n".trim($contextText);
         }
 
+        $messages = [
+            ['role' => 'system', 'content' => $systemPrompt],
+            ['role' => 'user', 'content' => $userContent],
+        ];
         $response = $this->aiClient->chatJson(
-            [
-                ['role' => 'system', 'content' => $systemPrompt],
-                ['role' => 'user', 'content' => $userContent],
-            ],
+            $messages,
             (string) ($model ?? ''),
             (float) config('ai.temperature', 0.2),
         );
 
         $payload = $this->unwrapModuleData($response['data']);
         $normalized = $this->normalize($module, $payload, $project?->id, false);
+
+        if ($module === self::MODULE_REQUIREMENTS_SPECS && trim($contextText) !== '') {
+            $repairPrompt = $this->requirementCoverageRepairPrompt($contextText, $normalized);
+
+            if ($repairPrompt !== null) {
+                $messages[] = ['role' => 'assistant', 'content' => $response['raw']];
+                $messages[] = ['role' => 'user', 'content' => $repairPrompt];
+                $response = $this->aiClient->chatJson(
+                    $messages,
+                    (string) ($model ?? ''),
+                    (float) config('ai.temperature', 0.2),
+                );
+                $payload = $this->unwrapModuleData($response['data']);
+                $normalized = $this->normalize($module, $payload, $project?->id, false);
+                $repairPrompt = $this->requirementCoverageRepairPrompt($contextText, $normalized);
+
+                if ($repairPrompt !== null) {
+                    throw new AiException('La IA no pudo conservar todos los requisitos del documento adjunto. '.$repairPrompt);
+                }
+            }
+        }
 
         return [
             'data' => $normalized,
@@ -485,7 +507,7 @@ class AiModuleGeneratorService
     /**
      * System prompt used by the global floating assistant (multi-module JSON wrapper).
      */
-    public function chatSystemPrompt(?Project $project = null): string
+    public function chatSystemPrompt(?Project $project = null, string $contextText = ''): string
     {
         $schemas = '';
 
@@ -495,6 +517,7 @@ class AiModuleGeneratorService
 
         $today = Carbon::today()->toDateString();
         $projectContext = $this->projectContextLine($project);
+        $sourceRules = $this->requirementsSourceRules($contextText);
 
         return <<<PROMPT
 Eres un asistente experto del sistema interno de gestión y seguimiento de proyectos. Tu tarea principal es interpretar la solicitud del usuario y proponer los datos completos para crear UN registro en uno de los módulos del sistema.
@@ -517,9 +540,10 @@ Reglas obligatorias:
 - Usa valores en español para los textos. Las fechas deben ir en formato YYYY-MM-DD y las horas en HH:MM (24 horas).
 - Respeta los valores permitidos de cada campo (estados, prioridades, colores).
 - Si el usuario adjunta contexto de archivos, básate en ese contenido para completar los datos.
-- Para requirements_specs genera un documento ERS completo y coherente: incluye todos los campos, al menos 5 requisitos funcionales, 3 requisitos no funcionales, 3 reglas de negocio, roles, módulos de alcance y estados del ciclo de vida.
+- Para requirements_specs sin documento fuente, genera un documento ERS completo y coherente con al menos 5 requisitos funcionales, 3 requisitos no funcionales, 3 reglas de negocio, roles, módulos de alcance y estados del ciclo de vida.
 - Para daily_logs, si no es día no laborado, incluye al menos un bloque de actividad con horas válidas y minutos coherentes.
 - No añadas comentarios, explicaciones ni texto antes o después del JSON.
+{$sourceRules}
 
 Esquemas de "data" según el módulo:
 {$schemas}
@@ -555,12 +579,13 @@ PROMPT;
         return array_keys($payload) !== range(0, count($payload) - 1);
     }
 
-    private function moduleSystemPrompt(string $module, ?Project $project): string
+    private function moduleSystemPrompt(string $module, ?Project $project, string $contextText): string
     {
         $meta = $this->moduleMeta($module);
         $schema = $this->schemaFor($module);
         $today = Carbon::today()->toDateString();
         $projectContext = $this->projectContextLine($project);
+        $sourceRules = $this->requirementsSourceRules($contextText);
 
         return <<<PROMPT
 Eres un asistente experto del sistema interno de gestión y seguimiento de proyectos. Debes generar los datos para crear un registro del módulo "{$meta['label']}" ({$module}).
@@ -580,8 +605,9 @@ Reglas:
 - No inventes project_id, task_id, user_id ni códigos internos; el sistema los asigna o los completa.
 - Si recibes contexto de archivos adjuntos, úsalo como fuente principal de información.
 - Los campos marcados como opcionales pueden ser null o una cadena vacía si no aplica.
-- Para requirements_specs genera un ERS completo y coherente: todos los campos, al menos 5 requisitos funcionales, 3 requisitos no funcionales, 3 reglas de negocio, roles, módulos de alcance y estados del ciclo de vida.
+- Para requirements_specs sin documento fuente, genera un ERS completo y coherente con al menos 5 requisitos funcionales, 3 requisitos no funcionales, 3 reglas de negocio, roles, módulos de alcance y estados del ciclo de vida.
 - Para daily_logs, si no es día no laborado, incluye al menos un bloque de actividad con horas válidas y minutos coherentes.
+{$sourceRules}
 PROMPT;
     }
 
@@ -595,6 +621,211 @@ PROMPT;
         $descriptionLine = $description !== '' ? ' Descripción: '.Str::limit($description, 300) : '';
 
         return "Proyecto asociado: {$project->code} — {$project->name}.{$descriptionLine}";
+    }
+
+    private function requirementsSourceRules(string $contextText): string
+    {
+        if (trim($contextText) === '') {
+            return '';
+        }
+
+        $sourceCodes = $this->sourceRequirementCodes($contextText);
+        $functionalCount = count($sourceCodes['functional']);
+        $nonFunctionalCount = count($sourceCodes['non_functional']);
+        $coverage = '';
+
+        if ($functionalCount > 0 || $nonFunctionalCount > 0) {
+            $coverage = sprintf(
+                "- El archivo contiene %d requisitos funcionales y %d requisitos no funcionales identificables. Conserva exactamente la misma cantidad.\n",
+                $functionalCount,
+                $nonFunctionalCount,
+            );
+
+            if ($functionalCount > 0) {
+                $coverage .= '- Códigos RF detectados: '.implode(', ', $sourceCodes['functional']).".\n";
+            }
+
+            if ($nonFunctionalCount > 0) {
+                $coverage .= '- Códigos RNF detectados: '.implode(', ', $sourceCodes['non_functional']).".\n";
+            }
+        }
+
+        return <<<PROMPT
+
+INSTRUCCIONES PARA DOCUMENTOS ERS ADJUNTOS:
+- Si el archivo adjunto contiene un ERS o una lista existente de requisitos, actúa como transcriptor y no como redactor.
+- Conserva todos los requisitos existentes, su orden, códigos, nombres, descripciones y prioridades. No resumas, combines, inventes, mejores ni omitas requisitos.
+- Cada RF y RNF del documento debe aparecer como una fila independiente. Si el documento tiene 30 requisitos, el JSON debe contener los 30.
+- Conserva también literalmente los textos disponibles en las demás secciones. Si un dato no aparece en la fuente, usa null o una cadena vacía; no lo inventes.
+{$coverage}
+PROMPT;
+    }
+
+    public function requirementCoverageRepairPrompt(string $contextText, array $data): ?string
+    {
+        $sourceCodes = $this->sourceRequirementCodes($contextText);
+        $generatedCodes = $this->generatedRequirementCodes($data);
+        $missingFunctional = $this->missingRequirementCodes($sourceCodes['functional'], $generatedCodes['functional']);
+        $missingNonFunctional = $this->missingRequirementCodes($sourceCodes['non_functional'], $generatedCodes['non_functional']);
+        $missing = [...$missingFunctional, ...$missingNonFunctional];
+        $unexpectedFunctional = $sourceCodes['functional'] === []
+            ? []
+            : $this->missingRequirementCodes($generatedCodes['functional'], $sourceCodes['functional']);
+        $unexpectedNonFunctional = $sourceCodes['non_functional'] === []
+            ? []
+            : $this->missingRequirementCodes($generatedCodes['non_functional'], $sourceCodes['non_functional']);
+        $unexpected = [...$unexpectedFunctional, ...$unexpectedNonFunctional];
+
+        if ($missing === [] && $unexpected === []) {
+            return null;
+        }
+
+        $problems = [];
+
+        if ($missing !== []) {
+            $preview = array_slice($missing, 0, 50);
+            $remaining = count($missing) - count($preview);
+            $suffix = $remaining > 0 ? ' y '.$remaining.' más' : '';
+            $problems[] = 'omitió '.count($missing).' requisito(s): '.implode(', ', $preview).$suffix;
+        }
+
+        if ($unexpected !== []) {
+            $preview = array_slice($unexpected, 0, 50);
+            $remaining = count($unexpected) - count($preview);
+            $suffix = $remaining > 0 ? ' y '.$remaining.' más' : '';
+            $problems[] = 'incluyó '.count($unexpected).' código(s) que no existen en la fuente: '.implode(', ', $preview).$suffix;
+        }
+
+        return 'La respuesta anterior '.implode(' y ', $problems).'. Relee la fuente completa y devuelve nuevamente el JSON completo del ERS, '
+            .'incluyendo todos los requisitos originales en el mismo orden y sin resumirlos, reemplazarlos ni fusionarlos. '
+            .'No devuelvas una lista parcial ni repitas solo los requisitos faltantes.';
+    }
+
+    /**
+     * @return array{functional: array<int, string>, non_functional: array<int, string>}
+     */
+    private function sourceRequirementCodes(string $contextText): array
+    {
+        $matches = [];
+        preg_match_all(
+            '/(?<![A-Z0-9])(?<prefix>RNF|RF)\s*[-_.]?\s*(?<number>\d+(?:\s*[-_.]\s*\d+)*)(?![A-Z0-9])/iu',
+            $contextText,
+            $matches,
+            PREG_SET_ORDER,
+        );
+
+        $codes = ['functional' => [], 'non_functional' => []];
+        $seen = [];
+
+        foreach ($matches as $match) {
+            $prefix = Str::upper((string) ($match['prefix'] ?? ''));
+            $number = preg_replace('/\s+/', '', (string) ($match['number'] ?? '')) ?? '';
+            $code = $prefix.'-'.$number;
+            $canonical = $this->canonicalRequirementCode($code);
+
+            if ($canonical === '' || isset($seen[$canonical])) {
+                continue;
+            }
+
+            $seen[$canonical] = true;
+            $type = $prefix === 'RNF' ? 'non_functional' : 'functional';
+            $codes[$type][] = $code;
+        }
+
+        return $codes;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{functional: array<int, string>, non_functional: array<int, string>}
+     */
+    private function generatedRequirementCodes(array $data): array
+    {
+        $functional = $data['functionalRequirements'] ?? $data['functional_requirements'] ?? [];
+        $nonFunctional = $data['nonFunctionalRequirements'] ?? $data['non_functional_requirements'] ?? [];
+
+        return [
+            'functional' => $this->requirementCodesFromRows($functional),
+            'non_functional' => $this->requirementCodesFromRows($nonFunctional),
+        ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function requirementCodesFromRows(mixed $rows): array
+    {
+        if (! is_array($rows)) {
+            return [];
+        }
+
+        $codes = [];
+
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $code = $this->str($row['code'] ?? '');
+
+            if ($code !== '') {
+                $codes[] = $code;
+            }
+        }
+
+        return $codes;
+    }
+
+    /**
+     * @param  array<int, string>  $expected
+     * @param  array<int, string>  $generated
+     * @return array<int, string>
+     */
+    private function missingRequirementCodes(array $expected, array $generated): array
+    {
+        $available = [];
+
+        foreach ($generated as $code) {
+            $canonical = $this->canonicalRequirementCode($code);
+
+            if ($canonical !== '') {
+                $available[$canonical] = true;
+            }
+        }
+
+        $missing = [];
+
+        foreach ($expected as $code) {
+            $canonical = $this->canonicalRequirementCode($code);
+
+            if ($canonical !== '' && ! isset($available[$canonical])) {
+                $missing[] = $code;
+            }
+        }
+
+        return $missing;
+    }
+
+    private function canonicalRequirementCode(string $code): string
+    {
+        $code = Str::upper(trim($code));
+
+        if (preg_match('/^(RNF|RF)[^0-9]*(\d+(?:[^0-9]+\d+)*)$/', $code, $matches) !== 1) {
+            return '';
+        }
+
+        $parts = preg_split('/\D+/', (string) $matches[2]);
+
+        if (! is_array($parts) || $parts === []) {
+            return '';
+        }
+
+        $normalizedNumber = implode(
+            '.',
+            array_map(static fn (string $part): string => (string) ((int) $part), $parts),
+        );
+
+        return $matches[1].$normalizedNumber;
     }
 
     private function schemaFor(string $module): string
@@ -722,7 +953,7 @@ JSON,
     {"entity": "Entidad", "attributes": "Atributos", "function": "Función"}
   ]
 }
-Valores permitidos para priority: Alta | Media | Baja. Incluye al menos 5 functional_requirements, 3 non_functional_requirements, 3 business_rules, user_roles, scope_modules y lifecycle_states.
+Valores permitidos para priority: Alta | Media | Baja. Si no existe un documento fuente, incluye al menos 5 functional_requirements, 3 non_functional_requirements, 3 business_rules, user_roles, scope_modules y lifecycle_states. Si existe un documento fuente, transcribe todos y cada uno de sus requisitos, sin resumirlos ni limitarlos a los mínimos.
 JSON,
             self::MODULE_IMPROVEMENTS => <<<'JSON'
 {

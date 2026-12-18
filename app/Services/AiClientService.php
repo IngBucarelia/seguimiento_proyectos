@@ -149,7 +149,7 @@ class AiClientService
             'temperature' => $temperature ?? (float) config('ai.temperature', 0.2),
         ];
 
-        $maxTokens = (int) config('ai.max_tokens', 8192);
+        $maxTokens = (int) config('ai.max_tokens', 32768);
 
         if ($maxTokens > 0) {
             $payload['max_tokens'] = $maxTokens;
@@ -171,6 +171,12 @@ class AiClientService
 
         if ($response->failed()) {
             throw new AiException($this->friendlyHttpError($response->status()));
+        }
+
+        $finishReason = $response->json('choices.0.finish_reason');
+
+        if (is_string($finishReason) && in_array($finishReason, ['length', 'max_tokens'], true)) {
+            throw new AiException('La respuesta de la IA se cortó por el límite de salida. Aumenta el límite en Configuración del Sistema o divide el documento en partes más pequeñas.');
         }
 
         $content = $response->json('choices.0.message.content');

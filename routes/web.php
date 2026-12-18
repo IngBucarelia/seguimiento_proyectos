@@ -11,6 +11,7 @@ use App\Livewire\Improvements\ImprovementSuggestionsIndex;
 use App\Livewire\MeetingMinutes\MeetingMinutesIndex;
 use App\Livewire\Projects\ProjectsIndex;
 use App\Livewire\Requirements\RequirementsSpecsIndex;
+use App\Livewire\Settings\SystemSettingsIndex;
 use App\Livewire\Tasks\TasksIndex;
 use App\Livewire\Users\UsersAndRolesIndex;
 use Illuminate\Support\Facades\Route;
@@ -71,6 +72,7 @@ Route::get('/soon/{modulo}', function (string $modulo) {
 Route::middleware(['auth', 'active', 'role:admin'])->group(function () {
     Route::get('/users', UsersAndRolesIndex::class)->name('users.index');
     Route::get('/users/report/generate', [DocumentPdfController::class, 'usersReport'])->name('users.report.generate');
+    Route::get('/system-settings', SystemSettingsIndex::class)->name('system-settings.index');
 });
 
 /*--------------------------------------------------------------------------

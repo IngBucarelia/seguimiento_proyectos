@@ -248,6 +248,16 @@ class FloatingAiAssistant extends Component
                 return;
             }
 
+            if ((bool) ($context['truncated'] ?? false)) {
+                $this->addError(
+                    'contextFiles',
+                    'El documento es demasiado extenso y su contenido se recortaría. Divide el archivo o reduce su tamaño para conservar todos los datos.',
+                );
+                $this->cleanupContextFiles();
+
+                return;
+            }
+
             $contextLabels = array_map(
                 static fn (array $item): string => (string) $item['name'],
                 $context['items'],
@@ -256,7 +266,7 @@ class FloatingAiAssistant extends Component
             $this->cleanupContextFiles();
         }
 
-        $systemPrompt = $this->generator->chatSystemPrompt($project);
+        $systemPrompt = $this->generator->chatSystemPrompt($project, (string) $context['combined']);
         $chatMessages = [
             ['role' => 'system', 'content' => $systemPrompt],
         ];
@@ -302,6 +312,23 @@ class FloatingAiAssistant extends Component
                 (float) config('ai.temperature', 0.2),
             );
             $payload = AiClientService::extractJson($raw);
+            $repairPrompt = $this->requirementCoverageRepairPrompt($context, $payload);
+
+            if ($repairPrompt !== null) {
+                $chatMessages[] = ['role' => 'assistant', 'content' => $raw];
+                $chatMessages[] = ['role' => 'user', 'content' => $repairPrompt];
+                $raw = $this->aiClient->chat(
+                    $chatMessages,
+                    $this->model,
+                    (float) config('ai.temperature', 0.2),
+                );
+                $payload = AiClientService::extractJson($raw);
+                $repairPrompt = $this->requirementCoverageRepairPrompt($context, $payload);
+
+                if ($repairPrompt !== null) {
+                    throw new AiException('La IA no pudo conservar todos los requisitos del documento adjunto. '.$repairPrompt);
+                }
+            }
         } catch (AiException $exception) {
             $this->failWith($exception->getMessage());
 
@@ -623,6 +650,26 @@ class FloatingAiAssistant extends Component
     {
         $this->errorMessage = $message;
         $this->dispatch('toast', type: 'error', message: $message);
+    }
+
+    /**
+     * @param  array{items: array<int, array<string, mixed>>, combined: string, truncated: bool}  $context
+     * @param  array<string, mixed>|array<int, mixed>  $payload
+     */
+    private function requirementCoverageRepairPrompt(array $context, array $payload): ?string
+    {
+        $module = is_string($payload['module'] ?? null) ? trim($payload['module']) : '';
+        $data = $payload['data'] ?? null;
+
+        if (
+            $module !== AiModuleGeneratorService::MODULE_REQUIREMENTS_SPECS
+            || ! is_array($data)
+            || trim((string) $context['combined']) === ''
+        ) {
+            return null;
+        }
+
+        return $this->generator->requirementCoverageRepairPrompt((string) $context['combined'], $data);
     }
 
     private function addErrorsFromValidation(ValidationException $exception, string $fallbackKey): void

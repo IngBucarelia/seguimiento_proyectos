@@ -26,7 +26,7 @@ return [
 
     'temperature' => (float) env('AI_TEMPERATURE', 0.2),
 
-    'max_tokens' => (int) env('AI_MAX_TOKENS', 8192),
+    'max_tokens' => 32768,
 
     'models_cache_minutes' => (int) env('AI_MODELS_CACHE_MINUTES', 10),
 
@@ -45,8 +45,8 @@ return [
         'allowed_extensions' => ['pdf', 'md', 'txt', 'json'],
         'max_files' => 5,
         'max_file_kb' => 10240,
-        'max_chars_per_file' => 60000,
-        'max_chars_total' => 120000,
+        'max_chars_per_file' => 180000,
+        'max_chars_total' => 240000,
         'pdf_decode_memory_limit' => 64 * 1024 * 1024,
     ],
 

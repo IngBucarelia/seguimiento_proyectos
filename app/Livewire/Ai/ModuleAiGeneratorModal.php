@@ -295,6 +295,15 @@ class ModuleAiGeneratorModal extends Component
             try {
                 $context = $this->extractor->extractMany($this->contextFiles, 'contextFiles');
                 $contextText = (string) $context['combined'];
+
+                if ((bool) ($context['truncated'] ?? false)) {
+                    $this->addError(
+                        'contextFiles',
+                        'El documento es demasiado extenso y su contenido se recortaría. Divide el archivo o reduce su tamaño para conservar todos los requisitos.',
+                    );
+
+                    return;
+                }
             } catch (ValidationException $exception) {
                 $this->addErrorsFromValidation($exception, 'contextFiles');
 
@@ -618,6 +627,15 @@ class ModuleAiGeneratorModal extends Component
             try {
                 $context = $this->extractor->extractMany($this->contextFiles, 'contextFiles');
                 $contextText = (string) $context['combined'];
+
+                if ((bool) ($context['truncated'] ?? false)) {
+                    $this->addError(
+                        'contextFiles',
+                        'El documento es demasiado extenso y su contenido se recortaría. Divide el archivo o reduce su tamaño para conservar todos los requisitos.',
+                    );
+
+                    return;
+                }
             } catch (ValidationException $exception) {
                 $this->addErrorsFromValidation($exception, 'contextFiles');
 

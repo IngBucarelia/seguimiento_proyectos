@@ -34,12 +34,12 @@ class DocumentContextExtractorService
 
     public function maxCharsPerFile(): int
     {
-        return max(1000, (int) config('ai.uploads.max_chars_per_file', 60000));
+        return max(1000, (int) config('ai.uploads.max_chars_per_file', 180000));
     }
 
     public function maxCharsTotal(): int
     {
-        return max(1000, (int) config('ai.uploads.max_chars_total', 120000));
+        return max(1000, (int) config('ai.uploads.max_chars_total', 240000));
     }
 
     /**
