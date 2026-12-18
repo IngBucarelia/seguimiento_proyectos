@@ -15,6 +15,7 @@ use App\Models\SoftwareRequirementSpec;
 use App\Models\Task;
 use App\Support\RecordVisibility;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -60,7 +61,7 @@ class AiModuleGeneratorService
             'plural' => 'Seguimiento Diario',
             'requires_project' => false,
             'allows_project' => true,
-            'hint' => 'Ej.: Registra mi jornada de hoy: de 8:00 a 10:00 trabajé en análisis de requisitos y de 10:15 a 12:00 en desarrollo del módulo de usuarios.',
+            'hint' => 'Ej.: El lunes implementé el login de Cosecha y el de Seguimiento (7 h en total) y quedaron completadas; el martes rediseñé el banner y el footer (completadas), avancé la API del clima (en progreso) y tuve una reunión de 2 h con el área agronómica.',
         ],
         self::MODULE_MEETING_MINUTES => [
             'label' => 'Acta de reunión',
@@ -357,6 +358,334 @@ class AiModuleGeneratorService
             return [
                 'count' => count($codes),
                 'codes' => $codes,
+            ];
+        });
+    }
+
+    /**
+     * Generates a multi-day daily log proposal from a narrative summary.
+     *
+     * @return array{days: array<int, array<string, mixed>>, task_updates: array<int, array<string, mixed>>}
+     *
+     * @throws AiException
+     */
+    public function generateDailyLogs(
+        string $prompt,
+        int $userId,
+        ?int $projectId = null,
+        string $contextText = '',
+        ?string $model = null,
+    ): array {
+        $project = $projectId !== null
+            ? RecordVisibility::apply(Project::query())->find($projectId)
+            : null;
+
+        if ($projectId !== null && $project === null) {
+            throw new AiException('El proyecto seleccionado no existe o fue eliminado.');
+        }
+
+        $projects = RecordVisibility::apply(Project::query())
+            ->orderBy('name')
+            ->get(['id', 'code', 'name']);
+
+        $tasks = RecordVisibility::apply(Task::query())
+            ->with('project:id,code,name')
+            ->orderBy('code')
+            ->get(['id', 'project_id', 'code', 'title', 'status']);
+
+        $systemPrompt = $this->dailyLogsBatchSystemPrompt($project, $projects, $tasks);
+        $promptText = trim($prompt);
+
+        if ($promptText === '') {
+            $promptText = 'Registra en el seguimiento diario las actividades descritas.';
+        }
+
+        $userContent = 'Resumen narrativo del usuario:'."\n".$promptText;
+
+        if (trim($contextText) !== '') {
+            $userContent .= "\n\nContexto de archivos adjuntos:\n".trim($contextText);
+        }
+
+        $response = $this->aiClient->chatJson(
+            [
+                ['role' => 'system', 'content' => $systemPrompt],
+                ['role' => 'user', 'content' => $userContent],
+            ],
+            (string) ($model ?? ''),
+            (float) config('ai.temperature', 0.2),
+        );
+
+        $payload = $this->unwrapModuleData($response['data']);
+
+        return $this->normalizeDailyLogsBatch($payload, $userId, $projectId);
+    }
+
+    /**
+     * Applies selected daily log days and task status updates atomically.
+     *
+     * @param  array<int|string, mixed>  $days
+     * @param  array<int|string, mixed>  $taskUpdates
+     * @return array{created: int, updated: int, tasks_updated: int, dates: array<int, string>}
+     *
+     * @throws AiException
+     */
+    public function applyDailyLogs(array $days, array $taskUpdates, int $userId): array
+    {
+        $preparedDays = [];
+
+        foreach ($days as $day) {
+            if (! is_array($day) || ! $this->boolVal($day['selected'] ?? true)) {
+                continue;
+            }
+
+            $isNonWorkingDay = $this->boolVal($day['isNonWorkingDay'] ?? $day['is_non_working_day'] ?? false);
+            $items = [];
+
+            if (! $isNonWorkingDay && is_array($day['items'] ?? null)) {
+                foreach ($day['items'] as $item) {
+                    if (! is_array($item) || ! $this->boolVal($item['selected'] ?? true)) {
+                        continue;
+                    }
+
+                    $projectId = $item['project_id'] ?? null;
+                    $taskId = $item['task_id'] ?? null;
+
+                    if ($projectId === '' || $projectId === null) {
+                        $projectId = null;
+                    }
+
+                    if ($taskId === '' || $taskId === null) {
+                        $taskId = null;
+                    }
+
+                    $startTime = trim($this->str($item['start_time'] ?? ''));
+                    $endTime = trim($this->str($item['end_time'] ?? ''));
+
+                    $items[] = [
+                        'project_id' => is_string($projectId) ? trim($projectId) : $projectId,
+                        'task_id' => is_string($taskId) ? trim($taskId) : $taskId,
+                        'start_time' => $startTime !== '' ? $startTime : null,
+                        'end_time' => $endTime !== '' ? $endTime : null,
+                        'minutes' => $item['minutes'] ?? 0,
+                        'activity' => $this->str($item['activity'] ?? ''),
+                    ];
+                }
+            }
+
+            $preparedDays[] = [
+                'date' => $this->str($day['date'] ?? $day['formDate'] ?? ''),
+                'is_non_working_day' => $isNonWorkingDay,
+                'non_working_reason' => $this->str($day['nonWorkingReason'] ?? $day['non_working_reason'] ?? ''),
+                'yesterday_summary' => $this->str($day['yesterdaySummary'] ?? $day['yesterday_summary'] ?? ''),
+                'today_plan' => $this->str($day['todayPlan'] ?? $day['today_plan'] ?? ''),
+                'impediments' => $this->str($day['impediments'] ?? ''),
+                'items' => $items,
+            ];
+        }
+
+        if ($preparedDays === []) {
+            throw new AiException('Selecciona al menos un día para registrar en el seguimiento diario.');
+        }
+
+        $validator = Validator::make(['days' => $preparedDays], [
+            'days' => ['required', 'array', 'min:1', 'max:31'],
+            'days.*.date' => ['required', 'date_format:Y-m-d', 'distinct'],
+            'days.*.is_non_working_day' => ['boolean'],
+            'days.*.non_working_reason' => ['nullable', 'string', 'max:180'],
+            'days.*.yesterday_summary' => ['nullable', 'string', 'max:5000'],
+            'days.*.today_plan' => ['nullable', 'string', 'max:5000'],
+            'days.*.impediments' => ['nullable', 'string', 'max:5000'],
+            'days.*.items' => ['present', 'array'],
+            'days.*.items.*.project_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
+            ],
+            'days.*.items.*.task_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('tasks', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
+            ],
+            'days.*.items.*.start_time' => ['nullable', 'date_format:H:i'],
+            'days.*.items.*.end_time' => ['nullable', 'date_format:H:i'],
+            'days.*.items.*.minutes' => ['required', 'integer', 'min:0', 'max:1440'],
+            'days.*.items.*.activity' => ['required', 'string', 'max:1000'],
+        ], [
+            'days.required' => 'Selecciona al menos un día para registrar.',
+            'days.max' => 'No se pueden registrar más de 31 días en una sola confirmación.',
+            'days.*.date.required' => 'Cada día debe tener una fecha.',
+            'days.*.date.date_format' => 'La fecha de un día no tiene un formato válido (YYYY-MM-DD).',
+            'days.*.date.distinct' => 'No se puede repetir la misma fecha en dos días.',
+            'days.*.non_working_reason.max' => 'El motivo del día no laborado no puede superar los 180 caracteres.',
+            'days.*.yesterday_summary.max' => 'El resumen del día no puede superar los 5000 caracteres.',
+            'days.*.today_plan.max' => 'El plan siguiente no puede superar los 5000 caracteres.',
+            'days.*.impediments.max' => 'Los impedimentos no pueden superar los 5000 caracteres.',
+            'days.*.items.*.project_id.exists' => 'El proyecto seleccionado en un bloque no existe o no está disponible.',
+            'days.*.items.*.task_id.exists' => 'La tarea seleccionada en un bloque no existe o no está disponible.',
+            'days.*.items.*.start_time.date_format' => 'La hora de inicio de un bloque no tiene un formato válido (HH:MM).',
+            'days.*.items.*.end_time.date_format' => 'La hora fin de un bloque no tiene un formato válido (HH:MM).',
+            'days.*.items.*.minutes.required' => 'Indica los minutos de cada bloque de actividad.',
+            'days.*.items.*.minutes.integer' => 'Los minutos de un bloque deben ser un número entero.',
+            'days.*.items.*.minutes.min' => 'Los minutos de un bloque no pueden ser negativos.',
+            'days.*.items.*.minutes.max' => 'Los minutos de un bloque no pueden superar 1440.',
+            'days.*.items.*.activity.required' => 'Describe la actividad de cada bloque.',
+            'days.*.items.*.activity.max' => 'La actividad de un bloque no puede superar los 1000 caracteres.',
+        ]);
+
+        $validator->after(function (\Illuminate\Validation\Validator $validator) use ($preparedDays): void {
+            foreach ($preparedDays as $dayIndex => $day) {
+                if ($day['is_non_working_day']) {
+                    continue;
+                }
+
+                if ($day['items'] === []) {
+                    $validator->errors()->add(
+                        "days.{$dayIndex}.items",
+                        'Agrega al menos un bloque de actividad para el día '.$day['date'].'.',
+                    );
+
+                    continue;
+                }
+
+                foreach ($day['items'] as $itemIndex => $item) {
+                    if (
+                        $item['start_time'] !== null
+                        && $item['end_time'] !== null
+                        && (string) $item['end_time'] < (string) $item['start_time']
+                    ) {
+                        $validator->errors()->add(
+                            "days.{$dayIndex}.items.{$itemIndex}.end_time",
+                            'La hora fin debe ser igual o posterior a la hora de inicio.',
+                        );
+                    }
+                }
+            }
+        });
+
+        if ($validator->fails()) {
+            throw new AiException((string) $validator->errors()->first());
+        }
+
+        $taskProjectMap = [];
+
+        foreach ($preparedDays as &$day) {
+            foreach ($day['items'] as &$item) {
+                if ($item['task_id'] === null) {
+                    continue;
+                }
+
+                $taskId = (int) $item['task_id'];
+
+                if (! array_key_exists($taskId, $taskProjectMap)) {
+                    $taskProjectId = RecordVisibility::apply(Task::query())
+                        ->whereKey($taskId)
+                        ->value('project_id');
+                    $taskProjectMap[$taskId] = $taskProjectId !== null ? (int) $taskProjectId : null;
+                }
+
+                if ($taskProjectMap[$taskId] !== null) {
+                    $item['project_id'] = (string) $taskProjectMap[$taskId];
+                }
+            }
+        }
+
+        unset($day, $item);
+
+        return DB::transaction(function () use ($preparedDays, $taskUpdates, $userId): array {
+            $created = 0;
+            $updated = 0;
+            $tasksUpdated = 0;
+            $dates = [];
+
+            foreach ($preparedDays as $day) {
+                $log = DailyLog::query()
+                    ->where('user_id', $userId)
+                    ->whereDate('date', $day['date'])
+                    ->lockForUpdate()
+                    ->first();
+
+                $attributes = [
+                    'date' => $day['date'],
+                    'yesterday_summary' => $day['yesterday_summary'] !== '' ? $day['yesterday_summary'] : null,
+                    'today_plan' => $day['today_plan'] !== '' ? $day['today_plan'] : null,
+                    'impediments' => $day['impediments'] !== '' ? $day['impediments'] : null,
+                    'is_non_working_day' => $day['is_non_working_day'],
+                    'non_working_reason' => $day['is_non_working_day'] && $day['non_working_reason'] !== ''
+                        ? $day['non_working_reason']
+                        : null,
+                ];
+
+                if ($log !== null) {
+                    $log->update($attributes);
+                    $log->items()->delete();
+                    $updated++;
+                } else {
+                    $log = DailyLog::query()->create([
+                        ...$attributes,
+                        'user_id' => $userId,
+                    ]);
+                    $created++;
+                }
+
+                $dates[] = $day['date'];
+
+                if (! $day['is_non_working_day']) {
+                    foreach ($day['items'] as $item) {
+                        $log->items()->create([
+                            'project_id' => $item['project_id'] !== null ? (int) $item['project_id'] : null,
+                            'task_id' => $item['task_id'] !== null ? (int) $item['task_id'] : null,
+                            'start_time' => $item['start_time'],
+                            'end_time' => $item['end_time'],
+                            'minutes' => (int) $item['minutes'],
+                            'activity' => $item['activity'],
+                        ]);
+                    }
+                }
+            }
+
+            foreach ($taskUpdates as $update) {
+                if (! is_array($update) || ! $this->boolVal($update['selected'] ?? true)) {
+                    continue;
+                }
+
+                $taskId = $update['task_id'] ?? null;
+
+                if (! is_numeric($taskId)) {
+                    throw new AiException('Una de las tareas propuestas para actualizar no es válida.');
+                }
+
+                $status = $this->normalizeDailyTaskStatusValue($update['status'] ?? '');
+
+                if ($status === null) {
+                    throw new AiException('El estado propuesto para una tarea no es válido.');
+                }
+
+                $task = RecordVisibility::apply(Task::query())
+                    ->whereKey((int) $taskId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($task === null) {
+                    throw new AiException('Una de las tareas propuestas ya no está disponible o fue eliminada.');
+                }
+
+                if ($task->status === $status) {
+                    continue;
+                }
+
+                $task->update(['status' => $status]);
+                $tasksUpdated++;
+            }
+
+            return [
+                'created' => $created,
+                'updated' => $updated,
+                'tasks_updated' => $tasksUpdated,
+                'dates' => $dates,
             ];
         });
     }
@@ -852,7 +1181,7 @@ JSON,
   "status": "pending",
   "due_date": "2026-12-20"
 }
-Valores permitidos: priority = low | medium | high. status = pending | in_progress | review | done. Deja "code" como cadena vacía para que el sistema lo genere.
+Valores permitidos: priority = low | medium | high. status = pending | in_progress | done. Deja "code" como cadena vacía para que el sistema lo genere.
 JSON,
             self::MODULE_DAILY_LOGS => <<<'JSON'
 {
@@ -1048,7 +1377,7 @@ JSON,
         $status = match ($statusRaw) {
             'pendiente', 'pending' => Task::STATUS_PENDING,
             'en progreso', 'en_progreso', 'in_progress', 'in-progress', 'progress' => Task::STATUS_IN_PROGRESS,
-            'en revisión', 'en_revision', 'revisión', 'revision', 'review' => Task::STATUS_REVIEW,
+            'en revisión', 'en_revision', 'revisión', 'revision', 'review' => Task::STATUS_IN_PROGRESS,
             'completada', 'completado', 'done', 'completed' => Task::STATUS_DONE,
             default => Task::STATUS_PENDING,
         };
@@ -1199,6 +1528,348 @@ JSON,
         }
 
         return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array{days: array<int, array<string, mixed>>, task_updates: array<int, array<string, mixed>>}
+     *
+     * @throws AiException
+     */
+    private function normalizeDailyLogsBatch(array $raw, int $userId, ?int $projectId): array
+    {
+        $projects = RecordVisibility::apply(Project::query())
+            ->orderBy('name')
+            ->get(['id', 'code', 'name']);
+
+        $tasks = RecordVisibility::apply(Task::query())
+            ->with('project:id,code,name')
+            ->orderBy('code')
+            ->get(['id', 'project_id', 'code', 'title', 'status']);
+
+        $daysRaw = $this->extractGeneratedDailyLogDays($raw);
+        $days = [];
+
+        foreach ($daysRaw as $dayRaw) {
+            if (! is_array($dayRaw)) {
+                continue;
+            }
+
+            $date = $this->dateVal($dayRaw['date'] ?? $dayRaw['formDate'] ?? $dayRaw['form_date'] ?? null);
+
+            if ($date === null || ! $this->isValidDateString($date)) {
+                throw new AiException('La IA generó un día sin una fecha válida. Intenta describir mejor la solicitud.');
+            }
+
+            $isNonWorkingDay = $this->boolVal($dayRaw['is_non_working_day'] ?? $dayRaw['isNonWorkingDay'] ?? false);
+            $items = [];
+
+            if (! $isNonWorkingDay) {
+                $itemsRaw = $dayRaw['items'] ?? $dayRaw['activities'] ?? [];
+
+                if (is_array($itemsRaw)) {
+                    foreach ($itemsRaw as $itemRaw) {
+                        if (! is_array($itemRaw)) {
+                            continue;
+                        }
+
+                        $project = $this->matchProject(
+                            $itemRaw['project_code'] ?? $itemRaw['projectCode'] ?? $itemRaw['project_name'] ?? $itemRaw['project'] ?? null,
+                            $projects,
+                        );
+                        $task = $this->matchTask($itemRaw, $tasks, $project?->id);
+                        $activity = $this->str($itemRaw['activity'] ?? $itemRaw['description'] ?? '');
+
+                        if ($activity === '' && $task !== null) {
+                            $activity = (string) $task->title;
+                        }
+
+                        if ($activity === '') {
+                            continue;
+                        }
+
+                        $start = $this->timeVal($itemRaw['start_time'] ?? $itemRaw['startTime'] ?? null);
+                        $end = $this->timeVal($itemRaw['end_time'] ?? $itemRaw['endTime'] ?? null);
+
+                        if ($start !== null && $end !== null && $end < $start) {
+                            $start = null;
+                            $end = null;
+                        }
+
+                        $computed = DailyLogItem::calculateMinutes($start, $end);
+                        $minutes = $computed;
+
+                        if ($minutes === null) {
+                            $manualMinutes = $itemRaw['minutes'] ?? null;
+
+                            if (is_numeric($manualMinutes)) {
+                                $minutes = (int) $manualMinutes;
+                            } elseif (is_numeric($itemRaw['hours'] ?? null)) {
+                                $minutes = (int) round(((float) $itemRaw['hours']) * 60);
+                            } else {
+                                $minutes = 0;
+                            }
+                        }
+
+                        $minutes = max(0, min(1440, (int) $minutes));
+                        $taskCode = $this->str($itemRaw['task_code'] ?? $itemRaw['taskCode'] ?? '');
+                        $taskTitle = $this->str($itemRaw['task_title'] ?? $itemRaw['taskTitle'] ?? '');
+
+                        $items[] = [
+                            'project_id' => $task?->project_id !== null
+                                ? (int) $task->project_id
+                                : ($project?->id !== null ? (int) $project->id : $projectId),
+                            'task_id' => $task?->id !== null ? (int) $task->id : null,
+                            'start_time' => $start,
+                            'end_time' => $end,
+                            'minutes' => $minutes,
+                            'activity' => Str::limit($activity, 1000, ''),
+                            'manual_minutes' => false,
+                            'task_hint' => $task === null ? ($taskCode !== '' ? $taskCode : $taskTitle) : '',
+                            'selected' => true,
+                        ];
+                    }
+                }
+            }
+
+            if (! $isNonWorkingDay && $items === []) {
+                throw new AiException('La IA no generó bloques de actividad para el día '.$date.'. Intenta describir mejor la solicitud.');
+            }
+
+            if (isset($days[$date])) {
+                $days[$date]['isNonWorkingDay'] = $days[$date]['isNonWorkingDay'] && $isNonWorkingDay;
+                $days[$date]['items'] = array_merge($days[$date]['items'], $items);
+
+                if ($days[$date]['yesterdaySummary'] === '') {
+                    $days[$date]['yesterdaySummary'] = Str::limit($this->str($dayRaw['summary'] ?? $dayRaw['yesterday_summary'] ?? $dayRaw['yesterdaySummary'] ?? ''), 5000, '');
+                }
+
+                if ($days[$date]['todayPlan'] === '') {
+                    $days[$date]['todayPlan'] = Str::limit($this->str($dayRaw['next_plan'] ?? $dayRaw['today_plan'] ?? $dayRaw['todayPlan'] ?? ''), 5000, '');
+                }
+
+                if ($days[$date]['impediments'] === '') {
+                    $days[$date]['impediments'] = Str::limit($this->str($dayRaw['impediments'] ?? ''), 5000, '');
+                }
+
+                continue;
+            }
+
+            $days[$date] = [
+                'date' => $date,
+                'isNonWorkingDay' => $isNonWorkingDay,
+                'nonWorkingReason' => Str::limit($this->str($dayRaw['non_working_reason'] ?? $dayRaw['nonWorkingReason'] ?? ''), 180, ''),
+                'yesterdaySummary' => Str::limit($this->str($dayRaw['summary'] ?? $dayRaw['yesterday_summary'] ?? $dayRaw['yesterdaySummary'] ?? ''), 5000, ''),
+                'todayPlan' => Str::limit($this->str($dayRaw['next_plan'] ?? $dayRaw['today_plan'] ?? $dayRaw['todayPlan'] ?? ''), 5000, ''),
+                'impediments' => Str::limit($this->str($dayRaw['impediments'] ?? ''), 5000, ''),
+                'items' => $items,
+                'existing_log_id' => null,
+                'existing_items_count' => 0,
+                'existing_total_minutes' => 0,
+                'selected' => true,
+            ];
+        }
+
+        if ($days === []) {
+            throw new AiException('La IA no devolvió días válidos para el seguimiento diario. Intenta describir mejor la solicitud.');
+        }
+
+        ksort($days);
+        $existingLogs = DailyLog::query()
+            ->where('user_id', $userId)
+            ->whereIn('date', array_keys($days))
+            ->with('items')
+            ->get()
+            ->keyBy(static fn (DailyLog $log): string => $log->date?->toDateString() ?? '');
+
+        foreach ($existingLogs as $date => $log) {
+            if (! isset($days[$date])) {
+                continue;
+            }
+
+            $days[$date]['existing_log_id'] = $log->id;
+            $days[$date]['existing_items_count'] = $log->items->count();
+            $days[$date]['existing_total_minutes'] = (int) $log->items->sum('minutes');
+        }
+
+        $taskUpdates = $this->normalizeDailyLogTaskUpdates($raw, $tasks);
+
+        return [
+            'days' => array_values($days),
+            'task_updates' => array_values($taskUpdates),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @param  Collection<int, Task>  $tasks
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeDailyLogTaskUpdates(array $raw, Collection $tasks): array
+    {
+        $updatesRaw = $raw['task_status_updates'] ?? $raw['taskUpdates'] ?? $raw['task_updates'] ?? [];
+
+        if (! is_array($updatesRaw)) {
+            return [];
+        }
+
+        $updates = [];
+
+        foreach ($updatesRaw as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $status = $this->normalizeDailyTaskStatusValue($row['status'] ?? '');
+
+            if ($status === null) {
+                continue;
+            }
+
+            $task = $this->matchTask($row, $tasks);
+
+            if ($task === null || (string) $task->status === $status) {
+                continue;
+            }
+
+            $updates[(int) $task->id] = [
+                'task_id' => (int) $task->id,
+                'task_code' => (string) $task->code,
+                'task_title' => (string) $task->title,
+                'current_status' => (string) $task->status,
+                'status' => $status,
+                'note' => Str::limit($this->str($row['note'] ?? $row['reason'] ?? ''), 500, ''),
+                'selected' => true,
+            ];
+        }
+
+        return $updates;
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    private function extractGeneratedDailyLogDays(mixed $payload): array
+    {
+        if (! is_array($payload)) {
+            return [];
+        }
+
+        if (array_is_list($payload)) {
+            return $payload;
+        }
+
+        foreach (['days', 'daily_logs', 'dailyLogs', 'registros', 'data', 'result'] as $key) {
+            if (! array_key_exists($key, $payload) || ! is_array($payload[$key])) {
+                continue;
+            }
+
+            $candidate = $payload[$key];
+
+            if ($candidate === []) {
+                continue;
+            }
+
+            if (array_is_list($candidate)) {
+                return $candidate;
+            }
+
+            if (array_key_exists('days', $candidate) || array_key_exists('daily_logs', $candidate)) {
+                return $this->extractGeneratedDailyLogDays($candidate);
+            }
+        }
+
+        if (isset($payload['date']) || isset($payload['formDate']) || isset($payload['form_date'])) {
+            return [$payload];
+        }
+
+        return [];
+    }
+
+    /**
+     * @param  Collection<int, Project>  $projects
+     */
+    private function matchProject(mixed $reference, Collection $projects): ?Project
+    {
+        $needle = Str::lower(trim($this->str($reference)));
+
+        if ($needle === '') {
+            return null;
+        }
+
+        return $projects->first(static function (Project $project) use ($needle): bool {
+            return Str::lower(trim((string) $project->code)) === $needle
+                || Str::lower(trim((string) $project->name)) === $needle
+                || (string) $project->id === $needle;
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @param  Collection<int, Task>  $tasks
+     */
+    private function matchTask(array $row, Collection $tasks, ?int $preferredProjectId = null): ?Task
+    {
+        $code = Str::upper(trim($this->str($row['task_code'] ?? $row['taskCode'] ?? '')));
+
+        if ($code !== '') {
+            $task = $tasks->first(static fn (Task $candidate): bool => Str::upper(trim((string) $candidate->code)) === $code);
+
+            if ($task !== null) {
+                return $task;
+            }
+        }
+
+        $title = Str::lower(trim($this->str($row['task_title'] ?? $row['taskTitle'] ?? '')));
+
+        if ($title !== '') {
+            $matches = $tasks
+                ->filter(static fn (Task $candidate): bool => Str::lower(trim((string) $candidate->title)) === $title)
+                ->values();
+
+            if ($matches->isNotEmpty()) {
+                if ($preferredProjectId !== null) {
+                    $preferred = $matches->first(static fn (Task $candidate): bool => (int) $candidate->project_id === $preferredProjectId);
+
+                    if ($preferred !== null) {
+                        return $preferred;
+                    }
+                }
+
+                return $matches->first();
+            }
+        }
+
+        $taskId = $row['task_id'] ?? $row['taskId'] ?? null;
+
+        if (is_numeric($taskId)) {
+            return $tasks->first(static fn (Task $candidate): bool => (int) $candidate->id === (int) $taskId);
+        }
+
+        return null;
+    }
+
+    private function normalizeDailyTaskStatusValue(mixed $value): ?string
+    {
+        $status = Str::lower(trim($this->str($value)));
+        $aliases = [
+            'completada' => Task::STATUS_DONE,
+            'completado' => Task::STATUS_DONE,
+            'completed' => Task::STATUS_DONE,
+            'finalizada' => Task::STATUS_DONE,
+            'done' => Task::STATUS_DONE,
+            'en progreso' => Task::STATUS_IN_PROGRESS,
+            'en_progreso' => Task::STATUS_IN_PROGRESS,
+            'in progress' => Task::STATUS_IN_PROGRESS,
+            'in_progress' => Task::STATUS_IN_PROGRESS,
+            'pendiente' => Task::STATUS_PENDING,
+            'pending' => Task::STATUS_PENDING,
+            'abierta' => Task::STATUS_PENDING,
+            'open' => Task::STATUS_PENDING,
+        ];
+        $normalized = $aliases[$status] ?? $status;
+
+        return array_key_exists($normalized, Task::statuses()) ? $normalized : null;
     }
 
     /**
@@ -1971,6 +2642,163 @@ JSON,
         return $candidate;
     }
 
+    /**
+     * @param  Collection<int, Project>  $projects
+     * @param  Collection<int, Task>  $tasks
+     */
+    private function dailyLogsBatchSystemPrompt(?Project $project, Collection $projects, Collection $tasks): string
+    {
+        $today = Carbon::today();
+        $todayLabel = $this->spanishDateLabel($today);
+        $currentWeekStart = $today->copy()->startOfWeek(Carbon::MONDAY);
+        $previousWeekStart = $currentWeekStart->copy()->subWeek();
+        $formatWeek = function (Carbon $start): string {
+            $lines = [];
+
+            for ($offset = 0; $offset < 7; $offset++) {
+                $date = $start->copy()->addDays($offset);
+                $lines[] = $this->spanishWeekdayName($date).' '.$date->toDateString();
+            }
+
+            return implode('; ', $lines);
+        };
+
+        $projectLines = $projects
+            ->map(static fn (Project $item): string => sprintf('- %s | %s', (string) $item->code, (string) $item->name))
+            ->implode("\n");
+
+        if ($projectLines === '') {
+            $projectLines = '- (No hay proyectos disponibles; usa project_code null)';
+        }
+
+        $taskLines = $tasks
+            ->map(static function (Task $task): string {
+                $projectCode = $task->relationLoaded('project') && $task->project !== null
+                    ? (string) $task->project->code
+                    : 'sin proyecto';
+                $statusLabel = Task::statuses()[(string) $task->status] ?? (string) $task->status;
+
+                return sprintf(
+                    '- %s | Proyecto: %s | %s | Estado actual: %s',
+                    (string) $task->code,
+                    $projectCode,
+                    (string) $task->title,
+                    $statusLabel,
+                );
+            })
+            ->implode("\n");
+
+        if ($taskLines === '') {
+            $taskLines = '- (No hay tareas disponibles; usa task_code null y no agregues task_status_updates)';
+        }
+
+        $projectContext = $this->projectContextLine($project);
+        $currentWeek = $formatWeek($currentWeekStart);
+        $previousWeek = $formatWeek($previousWeekStart);
+
+        return <<<PROMPT
+Eres un asistente experto en seguimiento diario de proyectos. Transforma un resumen narrativo (por ejemplo, el resumen de una semana de trabajo) en una propuesta de registros diarios con actividades, horas, proyectos, tareas y cambios de estado.
+
+Fecha actual: {$todayLabel} ({$today->toDateString()}).
+Semana actual: {$currentWeek}.
+Semana anterior: {$previousWeek}.
+{$projectContext}
+
+Catálogo de proyectos visibles (usa el código exacto en project_code):
+{$projectLines}
+
+Catálogo de tareas visibles (usa el código exacto en task_code):
+{$taskLines}
+
+Devuelve ÚNICAMENTE un objeto JSON válido con este esquema exacto, sin texto adicional y sin bloques markdown:
+{
+  "days": [
+    {
+      "date": "YYYY-MM-DD",
+      "is_non_working_day": false,
+      "non_working_reason": null,
+      "summary": "Resumen breve de lo realizado ese día",
+      "next_plan": "Plan para el siguiente día si se menciona o null",
+      "impediments": "Impedimentos si se mencionan o null",
+      "items": [
+        {
+          "project_code": "Código del catálogo o null",
+          "task_code": "Código del catálogo o null",
+          "task_title": "Título de la tarea si existe o null",
+          "start_time": "HH:MM o null",
+          "end_time": "HH:MM o null",
+          "minutes": 120,
+          "activity": "Descripción concreta de lo realizado"
+        }
+      ]
+    }
+  ],
+  "task_status_updates": [
+    {
+      "task_code": "Código del catálogo",
+      "task_title": "Título de la tarea",
+      "status": "pending | in_progress | done",
+      "note": "Motivo breve del cambio de estado"
+    }
+  ]
+}
+
+Reglas obligatorias:
+- Agrupa la narración por día calendario. Si se mencionan días de la semana, usa las fechas de la semana actual si ya ocurrieron o las de la semana anterior si el texto habla de "la semana pasada"; si hay ambigüedad, usa la fecha más coherente con el contexto. No inventes días que no se mencionen.
+- Usa fechas YYYY-MM-DD y horas HH:MM en formato de 24 horas.
+- Cada día laboral debe incluir al menos un bloque en "items" con "activity" y "minutes" mayor que 0. Si un día tiene varios proyectos o tareas, crea un bloque distinto por actividad.
+- "minutes" es la duración en minutos (por ejemplo, 2 horas = 120). Si indicas start_time y end_time, minutes debe coincidir con esa diferencia. Si el usuario da horas totales sin horario, reparte los minutos entre los bloques correspondientes u obtén el total indicado.
+- Si el usuario no indica horas para una actividad laboral, asigna una duración estimada razonable (mínimo 15 minutos) para que el día quede completo.
+- Asigna "project_code" y "task_code" solo si aparecen en los catálogos. Si una tarea mencionada no existe en el catálogo, deja "task_code": null y describe el trabajo en "activity"; no inventes códigos ni IDs.
+- Para actividades no ligadas a una tarea (por ejemplo reuniones, capacitaciones o coordinación), usa "task_code": null y conserva el proyecto si se identifica o déjalo null. Aun así deben tener "activity" y "minutes".
+- "summary" debe resumir brevemente lo realizado en ese día; "next_plan" e "impediments" solo si el usuario los menciona (si no, null).
+- Si un día es festivo o no laborado, usa "is_non_working_day": true, completa "non_working_reason" y deja "items": [].
+- En "task_status_updates" incluye solo tareas existentes del catálogo cuyo estado cambie según lo narrado: "completada/completé/terminé" => done; "avancé/seguí/en progreso" => in_progress; "pendiente/reabierta" => pending. Usa el estado final y no incluyas tareas sin cambio de estado ni tareas inventadas.
+- No agregues explicaciones, comentarios ni texto fuera del JSON.
+PROMPT;
+    }
+
+    private function spanishWeekdayName(Carbon $date): string
+    {
+        $days = [
+            0 => 'domingo',
+            1 => 'lunes',
+            2 => 'martes',
+            3 => 'miércoles',
+            4 => 'jueves',
+            5 => 'viernes',
+            6 => 'sábado',
+        ];
+
+        return $days[$date->dayOfWeek] ?? '';
+    }
+
+    private function spanishDateLabel(Carbon $date): string
+    {
+        $months = [
+            1 => 'enero',
+            2 => 'febrero',
+            3 => 'marzo',
+            4 => 'abril',
+            5 => 'mayo',
+            6 => 'junio',
+            7 => 'julio',
+            8 => 'agosto',
+            9 => 'septiembre',
+            10 => 'octubre',
+            11 => 'noviembre',
+            12 => 'diciembre',
+        ];
+
+        return sprintf(
+            '%s %d de %s de %d',
+            $this->spanishWeekdayName($date),
+            $date->day,
+            $months[$date->month] ?? '',
+            $date->year,
+        );
+    }
+
     private function taskBatchSystemPrompt(Project $project, ?SoftwareRequirementSpec $requirementSpec): string
     {
         $today = Carbon::today()->toDateString();
@@ -1996,7 +2824,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido con este esquema exacto, sin texto a
       "title": "Título breve de la tarea",
       "description": "Descripción detallada de la tarea o null",
       "priority": "high | medium | low",
-      "status": "pending | in_progress | review | done",
+      "status": "pending | in_progress | done",
       "due_date": "YYYY-MM-DD o null",
       "requirement_type": "functional | non_functional | null",
       "requirement_code": "RF-01 o null"
@@ -2007,7 +2835,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido con este esquema exacto, sin texto a
 Reglas obligatorias:
 - Usa textos en español para title y description.
 - priority debe ser high (Alta), medium (Media) o low (Baja).
-- status debe ser pending (Pendiente), in_progress (En progreso), review (En revisión) o done (Completada). Para tareas nuevas usa pending salvo que el usuario indique otro estado.
+- status debe ser pending (Pendiente), in_progress (En progreso) o done (Completada). Para tareas nuevas usa pending salvo que el usuario indique otro estado.
 - due_date debe estar en formato YYYY-MM-DD o null si no se indicó fecha.
 - No inventes códigos internos de tareas ni project_id; el sistema los asigna.
 - No repitas tareas ni requisitos.
@@ -2274,7 +3102,7 @@ PROMPT;
         return match (mb_strtolower(trim($this->str($value)))) {
             'pendiente', 'pending', 'por hacer', 'to do', 'todo', 'open', 'abierta', 'nueva' => Task::STATUS_PENDING,
             'en progreso', 'en_progreso', 'in_progress', 'in-progress', 'progress', 'en curso', 'progreso' => Task::STATUS_IN_PROGRESS,
-            'en revisión', 'en_revision', 'en_revisión', 'revisión', 'revision', 'review', 'en review' => Task::STATUS_REVIEW,
+            'en revisión', 'en_revision', 'en_revisión', 'revisión', 'revision', 'review', 'en review' => Task::STATUS_IN_PROGRESS,
             'completada', 'completado', 'done', 'completed', 'finalizada', 'finalizado' => Task::STATUS_DONE,
             default => Task::STATUS_PENDING,
         };

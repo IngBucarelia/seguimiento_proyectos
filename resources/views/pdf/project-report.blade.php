@@ -13,10 +13,7 @@
 
         $completedTasks = $tasks->where('status', \App\Models\Task::STATUS_DONE)->count();
         $inProgressTasks = $tasks->where('status', \App\Models\Task::STATUS_IN_PROGRESS)->count();
-        $pendingTasks = $tasks->whereIn('status', [
-            \App\Models\Task::STATUS_PENDING,
-            \App\Models\Task::STATUS_REVIEW,
-        ])->count();
+        $pendingTasks = $tasks->where('status', \App\Models\Task::STATUS_PENDING)->count();
 
         $totalMinutes = (int) $logItems->sum('minutes');
         $totalHours = round($totalMinutes / 60, 2);
@@ -100,7 +97,7 @@
                     <td>{{ $inProgressTasks }}</td>
                 </tr>
                 <tr>
-                    <th>Pendientes / En revisión</th>
+                    <th>Pendientes</th>
                     <td>{{ $pendingTasks }}</td>
                 </tr>
                 <tr>

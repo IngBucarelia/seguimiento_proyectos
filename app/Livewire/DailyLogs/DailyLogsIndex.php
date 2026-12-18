@@ -179,6 +179,59 @@ class DailyLogsIndex extends Component
         }
     }
 
+    #[On('daily-logs-ai-applied')]
+    public function focusRangeFromAi(array $dates = []): void
+    {
+        $parsedDates = [];
+
+        foreach ($dates as $date) {
+            if (! is_string($date)) {
+                continue;
+            }
+
+            $parsed = $this->parseDate($date);
+
+            if ($parsed !== null) {
+                $parsedDates[] = $parsed;
+            }
+        }
+
+        if ($parsedDates === []) {
+            return;
+        }
+
+        $earliest = $parsedDates[0];
+        $latest = $parsedDates[0];
+
+        foreach ($parsedDates as $parsed) {
+            if ($parsed->lt($earliest)) {
+                $earliest = $parsed;
+            }
+
+            if ($parsed->gt($latest)) {
+                $latest = $parsed;
+            }
+        }
+
+        $earliestDate = $earliest->toDateString();
+        $latestDate = $latest->toDateString();
+
+        if (
+            $this->startDate !== ''
+            && $this->endDate !== ''
+            && $earliestDate >= $this->startDate
+            && $latestDate <= $this->endDate
+        ) {
+            return;
+        }
+
+        $weekStart = $earliest->copy()->startOfWeek(Carbon::MONDAY);
+        $weekEnd = $latest->copy()->endOfWeek(Carbon::SUNDAY);
+
+        $this->startDate = $weekStart->toDateString();
+        $this->endDate = $weekEnd->toDateString();
+    }
+
     public function openEditModal(int $logId): void
     {
         $log = DailyLog::query()->with('items')->findOrFail($logId);

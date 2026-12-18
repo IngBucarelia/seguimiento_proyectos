@@ -15,6 +15,18 @@
     $taskPriorityLabels = \App\Models\Task::priorities();
     $taskStatusLabels = \App\Models\Task::statuses();
     $requirementTypeLabels = \App\Models\Task::requirementTypes();
+    $isDailyLogsModule = $isDailyLogsModule ?? false;
+    $previewTasks = $previewTasks ?? collect();
+    $selectedDailyLogDayCount = count(array_filter(
+        $dailyLogDays,
+        static fn ($day): bool => is_array($day) && (bool) ($day['selected'] ?? false),
+    ));
+    $totalDailyLogDayCount = count($dailyLogDays);
+    $selectedDailyLogTaskUpdateCount = count(array_filter(
+        $dailyLogTaskUpdates,
+        static fn ($update): bool => is_array($update) && (bool) ($update['selected'] ?? false),
+    ));
+    $totalDailyLogTaskUpdateCount = count($dailyLogTaskUpdates);
 @endphp
 
 <div wire:key="module-ai-generator-{{ $module }}">
@@ -140,12 +152,391 @@
                         @endforeach
                     </div>
                 </div>
+            @elseif($isDailyLogsModule && $hasDailyLogPreview)
+                {{-- Vista previa de seguimiento diario generado --}}
+                @php
+                    $weekdayLabels = [0 => 'Domingo', 1 => 'Lunes', 2 => 'Martes', 3 => 'Miércoles', 4 => 'Jueves', 5 => 'Viernes', 6 => 'Sábado'];
+                    $previewLabelClass = 'mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[var(--color-glass-text-muted)]';
+                @endphp
+                <div class="space-y-4">
+                    <div class="rounded-2xl border border-[var(--color-glass-primary)]/25 bg-[var(--color-glass-primary)]/[0.06] px-4 py-3.5">
+                        <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                            <div class="min-w-0">
+                                <p class="text-sm font-semibold text-[var(--color-glass-text)]">
+                                    Se generaron {{ $totalDailyLogDayCount }} {{ $totalDailyLogDayCount === 1 ? 'día' : 'días' }} para el seguimiento diario
+                                </p>
+                                <p class="mt-1 text-xs leading-relaxed text-[var(--color-glass-text-muted)]">
+                                    Revisa y ajusta los días, los bloques de actividad, los resúmenes y los cambios de estado antes de guardar. Los días ya registrados se actualizarán reemplazando sus bloques actuales.
+                                </p>
+                            </div>
+                            <div class="flex shrink-0 flex-wrap gap-1.5">
+                                <button
+                                    type="button"
+                                    wire:click="selectAllDailyLogDays"
+                                    class="rounded-lg border border-[var(--color-glass-border)] bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-glass-text)] transition-colors hover:bg-white"
+                                >
+                                    Seleccionar todos
+                                </button>
+                                <button
+                                    type="button"
+                                    wire:click="selectAllDailyLogDays(false)"
+                                    class="rounded-lg border border-[var(--color-glass-border)] bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-glass-text)] transition-colors hover:bg-white"
+                                >
+                                    Ninguno
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    @if($errorMessage)
+                        <div class="rounded-xl border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-red-700">
+                            {{ $errorMessage }}
+                        </div>
+                    @endif
+
+                    @error('dailyLogDays')
+                        <p class="rounded-xl border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-700">{{ $message }}</p>
+                    @enderror
+
+                    <div class="space-y-3">
+                        @foreach($dailyLogDays as $dayIndex => $day)
+                            @php
+                                $daySelected = (bool) ($day['selected'] ?? false);
+                                $dayDate = (string) ($day['date'] ?? '');
+                                $dayDateObject = $dayDate !== '' ? \Illuminate\Support\Carbon::parse($dayDate) : null;
+                                $dayDateLabel = $dayDateObject !== null ? $dayDateObject->format('d/m/Y') : 'Sin fecha';
+                                $dayWeekdayLabel = $dayDateObject !== null ? ($weekdayLabels[$dayDateObject->dayOfWeek] ?? '') : '';
+                                $isNonWorking = (bool) ($day['isNonWorkingDay'] ?? false);
+                                $dayItems = is_array($day['items'] ?? null) ? $day['items'] : [];
+                                $daySelectedItems = array_values(array_filter(
+                                    $dayItems,
+                                    static fn ($item): bool => is_array($item) && (bool) ($item['selected'] ?? true),
+                                ));
+                                $dayItemsCount = count($dayItems);
+                                $daySelectedItemsCount = count($daySelectedItems);
+                                $dayBlocksLabel = $daySelectedItemsCount === $dayItemsCount
+                                    ? $dayItemsCount.' '.($dayItemsCount === 1 ? 'bloque' : 'bloques')
+                                    : $daySelectedItemsCount.' de '.$dayItemsCount.' bloques';
+                                $dayTotalMinutes = (int) array_sum(array_map(
+                                    static fn (array $item): int => max(0, (int) ($item['minutes'] ?? 0)),
+                                    $daySelectedItems,
+                                ));
+                                $isExistingDay = ($day['existing_log_id'] ?? null) !== null;
+                                $existingItemsCount = (int) ($day['existing_items_count'] ?? 0);
+                                $existingTotalMinutes = (int) ($day['existing_total_minutes'] ?? 0);
+                            @endphp
+                            <div
+                                wire:key="ai-daily-log-day-{{ $dayIndex }}-{{ $dayDate }}"
+                                class="rounded-2xl border p-4 transition-colors {{ $daySelected ? 'border-[var(--color-glass-primary)]/40 bg-[var(--color-glass-primary)]/[0.04]' : 'border-[var(--color-glass-border)] bg-white/35 opacity-70' }}"
+                            >
+                                <div class="flex flex-wrap items-start justify-between gap-3">
+                                    <label class="flex min-w-0 cursor-pointer items-start gap-3">
+                                        <input
+                                            type="checkbox"
+                                            wire:model.live="dailyLogDays.{{ $dayIndex }}.selected"
+                                            class="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--color-glass-border)] accent-[var(--color-glass-primary)] focus:ring-[var(--color-glass-primary)]"
+                                        />
+                                        <span class="min-w-0">
+                                            <span class="block text-sm font-semibold text-[var(--color-glass-text)]">
+                                                {{ $dayWeekdayLabel !== '' ? $dayWeekdayLabel.' ' : '' }}{{ $dayDateLabel }}
+                                            </span>
+                                            <span class="mt-1 flex flex-wrap items-center gap-1.5">
+                                                @if($isNonWorking)
+                                                    <x-glass-badge variant="warning">Día no laborado</x-glass-badge>
+                                                @else
+                                                    <x-glass-badge variant="neutral">{{ $dayBlocksLabel }}</x-glass-badge>
+                                                    <x-glass-badge variant="info">{{ $dayTotalMinutes }} min · {{ number_format(round($dayTotalMinutes / 60, 2), 2) }} h</x-glass-badge>
+                                                @endif
+                                                @if($isExistingDay)
+                                                    <x-glass-badge variant="warning">Ya registrado · se actualizará ({{ $existingItemsCount }} bloques, {{ $existingTotalMinutes }} min)</x-glass-badge>
+                                                @else
+                                                    <x-glass-badge variant="success">Nuevo</x-glass-badge>
+                                                @endif
+                                            </span>
+                                        </span>
+                                    </label>
+                                </div>
+
+                                @if($isExistingDay)
+                                    <p class="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+                                        Ya existe un registro para esta fecha. Al guardar se actualizarán el resumen y el plan del día, y sus bloques actuales se reemplazarán por los bloques seleccionados en esta propuesta.
+                                    </p>
+                                @endif
+
+                                @if($isNonWorking)
+                                    <div class="mt-3">
+                                        <label for="ai-daily-non-working-reason-{{ $dayIndex }}" class="{{ $previewLabelClass }}">Motivo del día no laborado</label>
+                                        <input
+                                            id="ai-daily-non-working-reason-{{ $dayIndex }}"
+                                            type="text"
+                                            wire:model="dailyLogDays.{{ $dayIndex }}.nonWorkingReason"
+                                            maxlength="180"
+                                            placeholder="Ej. Día festivo o ausencia"
+                                            class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                        />
+                                    </div>
+                                @endif
+
+                                <div class="mt-3 grid gap-2.5 md:grid-cols-2">
+                                    <div class="md:col-span-2">
+                                        <label for="ai-daily-summary-{{ $dayIndex }}" class="{{ $previewLabelClass }}">Resumen del día</label>
+                                        <textarea
+                                            id="ai-daily-summary-{{ $dayIndex }}"
+                                            wire:model="dailyLogDays.{{ $dayIndex }}.yesterdaySummary"
+                                            rows="2"
+                                            placeholder="Resumen de lo realizado este día..."
+                                            class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                        ></textarea>
+                                    </div>
+                                    <div>
+                                        <label for="ai-daily-plan-{{ $dayIndex }}" class="{{ $previewLabelClass }}">Plan siguiente</label>
+                                        <textarea
+                                            id="ai-daily-plan-{{ $dayIndex }}"
+                                            wire:model="dailyLogDays.{{ $dayIndex }}.todayPlan"
+                                            rows="2"
+                                            placeholder="Plan o siguientes pasos (opcional)..."
+                                            class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                        ></textarea>
+                                    </div>
+                                    <div>
+                                        <label for="ai-daily-impediments-{{ $dayIndex }}" class="{{ $previewLabelClass }}">Impedimentos</label>
+                                        <textarea
+                                            id="ai-daily-impediments-{{ $dayIndex }}"
+                                            wire:model="dailyLogDays.{{ $dayIndex }}.impediments"
+                                            rows="2"
+                                            placeholder="Impedimentos o bloqueos (opcional)..."
+                                            class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                        ></textarea>
+                                    </div>
+                                </div>
+
+                                @if(! $isNonWorking)
+                                    <div class="mt-4 space-y-2.5">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <p class="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-glass-text-muted)]">
+                                                Bloques de actividad
+                                            </p>
+                                            <span class="text-[11px] font-medium text-[var(--color-glass-text-muted)]">
+                                                Total seleccionado: {{ $dayTotalMinutes }} min · {{ number_format(round($dayTotalMinutes / 60, 2), 2) }} h
+                                            </span>
+                                        </div>
+
+                                        @if($dayItems === [])
+                                            <p class="rounded-xl border border-dashed border-[var(--color-glass-border)] bg-white/30 px-3 py-4 text-center text-[11px] leading-relaxed text-[var(--color-glass-text-muted)]">
+                                                Este día no tiene bloques de actividad en la propuesta. Marca el día como no laborado o vuelve a generar la propuesta con más detalle.
+                                            </p>
+                                        @else
+                                            @foreach($dayItems as $itemIndex => $item)
+                                                @php
+                                                    $itemSelected = (bool) ($item['selected'] ?? true);
+                                                    $itemProjectId = trim((string) ($item['project_id'] ?? ''));
+                                                    $itemTaskId = trim((string) ($item['task_id'] ?? ''));
+                                                    $itemMinutes = max(0, (int) ($item['minutes'] ?? 0));
+                                                    $itemTasks = $itemProjectId !== ''
+                                                        ? $previewTasks->filter(static fn ($taskOption): bool => (int) $taskOption->project_id === (int) $itemProjectId)->values()
+                                                        : $previewTasks;
+                                                    if ($itemTaskId !== '' && ! $itemTasks->contains(static fn ($taskOption): bool => (string) $taskOption->id === $itemTaskId)) {
+                                                        $selectedItemTask = $previewTasks->first(static fn ($taskOption): bool => (string) $taskOption->id === $itemTaskId);
+                                                        if ($selectedItemTask !== null) {
+                                                            $itemTasks = $itemTasks->push($selectedItemTask)->values();
+                                                        }
+                                                    }
+                                                @endphp
+                                                <div
+                                                    wire:key="ai-daily-log-day-{{ $dayIndex }}-item-{{ $itemIndex }}"
+                                                    class="rounded-xl border p-3 transition-colors {{ $itemSelected ? 'border-[var(--color-glass-border)] bg-white/55' : 'border-[var(--color-glass-border)]/60 bg-white/25 opacity-65' }}"
+                                                >
+                                                    <div class="flex items-start gap-2.5">
+                                                        <input
+                                                            type="checkbox"
+                                                            wire:model.live="dailyLogDays.{{ $dayIndex }}.items.{{ $itemIndex }}.selected"
+                                                            aria-label="Incluir bloque {{ $itemIndex + 1 }} en el guardado"
+                                                            class="mt-1 h-4 w-4 shrink-0 rounded border-[var(--color-glass-border)] accent-[var(--color-glass-primary)] focus:ring-[var(--color-glass-primary)]"
+                                                        />
+                                                        <div class="min-w-0 flex-1 space-y-3">
+                                                            <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                                                <div>
+                                                                    <label for="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-project" class="{{ $previewLabelClass }}">Proyecto</label>
+                                                                    <select
+                                                                        id="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-project"
+                                                                        wire:model.live="dailyLogDays.{{ $dayIndex }}.items.{{ $itemIndex }}.project_id"
+                                                                        class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                                                    >
+                                                                        <option value="">Sin proyecto</option>
+                                                                        @foreach($projects as $project)
+                                                                            <option value="{{ $project->id }}">{{ $project->code }} · {{ $project->name }}</option>
+                                                                        @endforeach
+                                                                    </select>
+                                                                </div>
+                                                                <div>
+                                                                    <label for="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-task" class="{{ $previewLabelClass }}">Tarea</label>
+                                                                    <select
+                                                                        id="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-task"
+                                                                        wire:model.live="dailyLogDays.{{ $dayIndex }}.items.{{ $itemIndex }}.task_id"
+                                                                        class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                                                    >
+                                                                        <option value="">Sin tarea (actividad general o reunión)</option>
+                                                                        @foreach($itemTasks as $taskOption)
+                                                                            <option value="{{ $taskOption->id }}">[{{ $taskOption->code }}] {{ $taskOption->title }}</option>
+                                                                        @endforeach
+                                                                    </select>
+                                                                    @if(trim((string) ($item['task_hint'] ?? '')) !== '')
+                                                                        <p class="mt-1 text-[10px] leading-snug text-amber-700">
+                                                                            Tarea mencionada no encontrada en el catálogo: {{ $item['task_hint'] }}
+                                                                        </p>
+                                                                    @endif
+                                                                </div>
+                                                            </div>
+
+                                                            <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                                                                <div>
+                                                                    <label for="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-start" class="{{ $previewLabelClass }}">Inicio</label>
+                                                                    <input
+                                                                        id="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-start"
+                                                                        type="time"
+                                                                        wire:model.live="dailyLogDays.{{ $dayIndex }}.items.{{ $itemIndex }}.start_time"
+                                                                        class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label for="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-end" class="{{ $previewLabelClass }}">Fin</label>
+                                                                    <input
+                                                                        id="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-end"
+                                                                        type="time"
+                                                                        wire:model.live="dailyLogDays.{{ $dayIndex }}.items.{{ $itemIndex }}.end_time"
+                                                                        class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label for="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-minutes" class="{{ $previewLabelClass }}">Minutos</label>
+                                                                    <input
+                                                                        id="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-minutes"
+                                                                        type="number"
+                                                                        min="0"
+                                                                        max="1440"
+                                                                        step="1"
+                                                                        inputmode="numeric"
+                                                                        wire:model.live.debounce.250ms="dailyLogDays.{{ $dayIndex }}.items.{{ $itemIndex }}.minutes"
+                                                                        class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                                                    />
+                                                                </div>
+                                                                <div class="flex items-end pb-2">
+                                                                    <span class="text-[11px] font-medium text-[var(--color-glass-text-muted)]">
+                                                                        {{ number_format(round($itemMinutes / 60, 2), 2) }} h
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+
+                                                            <div>
+                                                                <label for="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-activity" class="{{ $previewLabelClass }}">Actividad</label>
+                                                                <textarea
+                                                                    id="ai-daily-day-{{ $dayIndex }}-item-{{ $itemIndex }}-activity"
+                                                                    wire:model="dailyLogDays.{{ $dayIndex }}.items.{{ $itemIndex }}.activity"
+                                                                    rows="2"
+                                                                    placeholder="Describe la actividad realizada..."
+                                                                    class="{{ $inputClass }} {{ $inputNormal }} py-2 text-xs"
+                                                                ></textarea>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            @endforeach
+                                        @endif
+                                    </div>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+
+                    @if($totalDailyLogTaskUpdateCount > 0)
+                        <div class="rounded-2xl border border-[var(--color-glass-border)] bg-white/40 p-4">
+                            <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                <div class="min-w-0">
+                                    <p class="text-sm font-semibold text-[var(--color-glass-text)]">
+                                        Cambios de estado de tareas
+                                    </p>
+                                    <p class="mt-1 text-xs leading-relaxed text-[var(--color-glass-text-muted)]">
+                                        Marca las tareas cuyo estado debe actualizarse al guardar. Solo se aplicarán los cambios seleccionados.
+                                    </p>
+                                </div>
+                                <div class="flex shrink-0 flex-wrap gap-1.5">
+                                    <button
+                                        type="button"
+                                        wire:click="selectAllDailyLogTaskUpdates"
+                                        class="rounded-lg border border-[var(--color-glass-border)] bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-glass-text)] transition-colors hover:bg-white"
+                                    >
+                                        Seleccionar todas
+                                    </button>
+                                    <button
+                                        type="button"
+                                        wire:click="selectAllDailyLogTaskUpdates(false)"
+                                        class="rounded-lg border border-[var(--color-glass-border)] bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-glass-text)] transition-colors hover:bg-white"
+                                    >
+                                        Ninguna
+                                    </button>
+                                </div>
+                            </div>
+
+                            @error('dailyLogTaskUpdates')
+                                <p class="mt-2 rounded-xl border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-700">{{ $message }}</p>
+                            @enderror
+
+                            <div class="mt-3 space-y-2">
+                                @foreach($dailyLogTaskUpdates as $updateIndex => $update)
+                                    @php
+                                        $updateSelected = (bool) ($update['selected'] ?? false);
+                                        $currentStatus = (string) ($update['current_status'] ?? '');
+                                        $newStatus = (string) ($update['status'] ?? '');
+                                    @endphp
+                                    <div
+                                        wire:key="ai-daily-log-task-update-{{ $updateIndex }}-{{ $update['task_id'] ?? $updateIndex }}"
+                                        class="flex flex-col gap-2 rounded-xl border p-3 transition-colors sm:flex-row sm:items-center sm:justify-between {{ $updateSelected ? 'border-[var(--color-glass-primary)]/35 bg-[var(--color-glass-primary)]/[0.04]' : 'border-[var(--color-glass-border)] bg-white/30 opacity-70' }}"
+                                    >
+                                        <label class="flex min-w-0 cursor-pointer items-start gap-2.5">
+                                            <input
+                                                type="checkbox"
+                                                wire:model.live="dailyLogTaskUpdates.{{ $updateIndex }}.selected"
+                                                class="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--color-glass-border)] accent-[var(--color-glass-primary)] focus:ring-[var(--color-glass-primary)]"
+                                            />
+                                            <span class="min-w-0">
+                                                <span class="block text-xs font-semibold text-[var(--color-glass-text)]">
+                                                    {{ $update['task_code'] ?? '' }} · {{ $update['task_title'] ?? '' }}
+                                                </span>
+                                                @if(trim((string) ($update['note'] ?? '')) !== '')
+                                                    <span class="mt-0.5 block text-[11px] leading-snug text-[var(--color-glass-text-muted)]">{{ $update['note'] }}</span>
+                                                @endif
+                                            </span>
+                                        </label>
+                                        <div class="flex shrink-0 flex-wrap items-center gap-2 pl-7 sm:pl-0">
+                                            <x-glass-badge variant="neutral">{{ $taskStatusLabels[$currentStatus] ?? $currentStatus }}</x-glass-badge>
+                                            <span class="text-xs text-[var(--color-glass-text-muted)]" aria-hidden="true">→</span>
+                                            <label class="sr-only" for="ai-daily-task-status-{{ $updateIndex }}">Nuevo estado</label>
+                                            <select
+                                                id="ai-daily-task-status-{{ $updateIndex }}"
+                                                wire:model="dailyLogTaskUpdates.{{ $updateIndex }}.status"
+                                                class="{{ $inputClass }} {{ $inputNormal }} w-auto min-w-[8.5rem] py-1.5 text-xs"
+                                            >
+                                                @foreach($taskStatusLabels as $statusKey => $statusLabel)
+                                                    <option value="{{ $statusKey }}">{{ $statusLabel }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endif
+                </div>
             @else
             {{-- Ayuda --}}
             <div class="rounded-2xl border border-[var(--color-glass-primary)]/25 bg-[var(--color-glass-primary)]/[0.06] px-4 py-3">
                 @if($isTasksModule)
                     <p class="text-xs leading-relaxed text-[var(--color-glass-text-muted)]">
                         Selecciona un proyecto y la IA leerá automáticamente su documento ERS para proponer una tarea por cada requisito funcional y no funcional, además de las tareas adicionales que describas. Podrás revisar y elegir cuáles crear antes de guardarlas.
+                    </p>
+                @elseif($isDailyLogsModule)
+                    <p class="text-xs leading-relaxed text-[var(--color-glass-text-muted)]">
+                        Escribe o pega un resumen narrativo de tus actividades, de un día o de toda la semana. La IA lo dividirá en días, asociará proyectos, tareas y horas, detectará actividades generales como reuniones y propondrá cambios de estado de las tareas. Podrás revisar y ajustar todo antes de guardar.
                     </p>
                 @else
                     <p class="text-xs leading-relaxed text-[var(--color-glass-text-muted)]">
@@ -446,7 +837,13 @@
                     ></textarea>
                 @else
                     <label for="ai-generator-prompt-{{ $module }}" class="mb-1.5 block text-xs font-semibold text-[var(--color-glass-text)]">
-                        Indica qué deseas generar <span class="text-[var(--color-glass-danger)]">*</span>
+                        @if($isDailyLogsModule)
+                            Resumen narrativo de actividades
+                            <span class="font-normal text-[var(--color-glass-text-muted)]">(uno o varios días)</span>
+                        @else
+                            Indica qué deseas generar
+                        @endif
+                        <span class="text-[var(--color-glass-danger)]">*</span>
                     </label>
                     <textarea
                         id="ai-generator-prompt-{{ $module }}"
@@ -524,7 +921,7 @@
             </div>
             @endif
 
-            @if($errorMessage)
+            @if($errorMessage && ! ($isDailyLogsModule && $hasDailyLogPreview))
                 <div class="rounded-xl border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-red-700">
                     {{ $errorMessage }}
                 </div>
@@ -562,6 +959,40 @@
                     </svg>
                     <span wire:loading.remove wire:target="createGeneratedTasks">Crear tareas seleccionadas ({{ $selectedTaskCount }})</span>
                     <span wire:loading wire:target="createGeneratedTasks">Creando tareas...</span>
+                </x-glass-button>
+            @elseif($isDailyLogsModule && $hasDailyLogPreview)
+                <span class="mr-auto self-center text-xs text-[var(--color-glass-text-muted)]">
+                    {{ $selectedDailyLogDayCount }} de {{ $totalDailyLogDayCount }} {{ $selectedDailyLogDayCount === 1 ? 'día seleccionado' : 'días seleccionados' }}
+                    @if($totalDailyLogTaskUpdateCount > 0)
+                        · {{ $selectedDailyLogTaskUpdateCount }} de {{ $totalDailyLogTaskUpdateCount }} {{ $selectedDailyLogTaskUpdateCount === 1 ? 'cambio de estado' : 'cambios de estado' }}
+                    @endif
+                </span>
+                <x-glass-button
+                    variant="ghost"
+                    type="button"
+                    wire:click="backToDailyLogForm"
+                    wire:loading.attr="disabled"
+                    wire:target="backToDailyLogForm"
+                >
+                    Volver
+                </x-glass-button>
+                <x-glass-button
+                    variant="primary"
+                    type="button"
+                    wire:click="createGeneratedDailyLogs"
+                    wire:loading.attr="disabled"
+                    wire:target="createGeneratedDailyLogs"
+                    class="gap-2"
+                >
+                    <svg wire:loading.remove wire:target="createGeneratedDailyLogs" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <svg wire:loading wire:target="createGeneratedDailyLogs" class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                    <span wire:loading.remove wire:target="createGeneratedDailyLogs">Guardar seguimiento ({{ $selectedDailyLogDayCount }})</span>
+                    <span wire:loading wire:target="createGeneratedDailyLogs">Guardando...</span>
                 </x-glass-button>
             @else
                 <x-glass-button variant="ghost" type="button" wire:click="close" wire:loading.attr="disabled" wire:target="generate">

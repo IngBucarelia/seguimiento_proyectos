@@ -120,7 +120,6 @@ class Task extends Model
         return [
             self::STATUS_PENDING => 'Pendiente',
             self::STATUS_IN_PROGRESS => 'En progreso',
-            self::STATUS_REVIEW => 'En revisión',
             self::STATUS_DONE => 'Completada',
         ];
     }

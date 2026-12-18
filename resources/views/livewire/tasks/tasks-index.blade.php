@@ -26,12 +26,6 @@
             'color' => '#d97706',
         ],
         [
-            'label' => 'En revisión',
-            'value' => (string) $stats['review'],
-            'hint' => 'Pendientes revisión',
-            'color' => '#2563eb',
-        ],
-        [
             'label' => 'Completadas',
             'value' => (string) $stats['done'],
             'hint' => 'Finalizadas',
@@ -81,7 +75,7 @@
     </div>
 
     {{-- KPIs --}}
-    <div class="grid grid-cols-2 gap-4 md:grid-cols-5">
+    <div class="grid grid-cols-2 gap-4 md:grid-cols-4">
         @foreach($kpis as $kpi)
             <x-glass-card class="group relative overflow-hidden">
                 <div

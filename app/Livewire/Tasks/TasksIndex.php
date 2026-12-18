@@ -29,8 +29,8 @@ class TasksIndex extends Component
     #[Url(as: 'project', history: true, except: 'all')]
     public string $projectFilter = 'all';
 
-    #[Url(as: 'status', history: true, except: 'all')]
-    public string $statusFilter = 'all';
+    #[Url(as: 'status', history: true, except: 'pending')]
+    public string $statusFilter = Task::STATUS_PENDING;
 
     #[Url(as: 'priority', history: true, except: 'all')]
     public string $priorityFilter = 'all';
@@ -98,7 +98,10 @@ class TasksIndex extends Component
 
     public function clearFilters(): void
     {
-        $this->reset(['search', 'projectFilter', 'statusFilter', 'priorityFilter']);
+        $this->search = '';
+        $this->projectFilter = 'all';
+        $this->statusFilter = Task::STATUS_PENDING;
+        $this->priorityFilter = 'all';
         $this->resetPage();
     }
 
@@ -365,9 +368,10 @@ class TasksIndex extends Component
     {
         $searchTerm = trim($this->search);
         $projectFilter = trim($this->projectFilter) !== '' ? trim($this->projectFilter) : 'all';
-        $statusFilter = array_key_exists(trim($this->statusFilter), Task::statuses())
-            ? trim($this->statusFilter)
-            : 'all';
+        $requestedStatusFilter = trim($this->statusFilter);
+        $statusFilter = $requestedStatusFilter === 'all' || array_key_exists($requestedStatusFilter, Task::statuses())
+            ? $requestedStatusFilter
+            : Task::STATUS_PENDING;
         $priorityFilter = array_key_exists(trim($this->priorityFilter), Task::priorities())
             ? trim($this->priorityFilter)
             : 'all';
@@ -397,14 +401,12 @@ class TasksIndex extends Component
         $totalTasks = (int) $statusCounts->sum();
         $completedTasks = (int) ($statusCounts[Task::STATUS_DONE] ?? 0);
         $inProgressTasks = (int) ($statusCounts[Task::STATUS_IN_PROGRESS] ?? 0);
-        $reviewTasks = (int) ($statusCounts[Task::STATUS_REVIEW] ?? 0);
         $pendingTasks = (int) ($statusCounts[Task::STATUS_PENDING] ?? 0);
 
         $stats = [
             'total' => $totalTasks,
             'pending' => $pendingTasks,
             'in_progress' => $inProgressTasks,
-            'review' => $reviewTasks,
             'done' => $completedTasks,
             'progress' => $totalTasks > 0 ? round(($completedTasks / $totalTasks) * 100, 1) : 0.0,
         ];
@@ -420,7 +422,7 @@ class TasksIndex extends Component
 
         $hasActiveFilters = $searchTerm !== ''
             || $projectFilter !== 'all'
-            || $statusFilter !== 'all'
+            || $statusFilter !== Task::STATUS_PENDING
             || $priorityFilter !== 'all';
 
         return view('livewire.tasks.tasks-index', [

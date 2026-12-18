@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Livewire\Ai;
 
 use App\Exceptions\AiException;
+use App\Models\DailyLog;
+use App\Models\DailyLogItem;
 use App\Models\Project;
 use App\Models\SoftwareRequirementSpec;
 use App\Models\Task;
@@ -56,6 +58,18 @@ class ModuleAiGeneratorModal extends Component
     public array $taskProposals = [];
 
     public bool $hasTaskPreview = false;
+
+    /**
+     * @var array<int, array<string, mixed>>
+     */
+    public array $dailyLogDays = [];
+
+    /**
+     * @var array<int, array<string, mixed>>
+     */
+    public array $dailyLogTaskUpdates = [];
+
+    public bool $hasDailyLogPreview = false;
 
     /**
      * @var array<int, UploadedFile>
@@ -124,6 +138,8 @@ class ModuleAiGeneratorModal extends Component
         if ($this->module === AiModuleGeneratorService::MODULE_TASKS) {
             $this->resetTaskPreview();
             $this->syncRequirementSpecSelection();
+        } elseif ($this->module === AiModuleGeneratorService::MODULE_DAILY_LOGS) {
+            $this->resetDailyLogPreview();
         }
 
         $this->showModal = true;
@@ -236,6 +252,12 @@ class ModuleAiGeneratorModal extends Component
 
         if ($this->module === AiModuleGeneratorService::MODULE_TASKS) {
             $this->generateTaskProposals();
+
+            return;
+        }
+
+        if ($this->module === AiModuleGeneratorService::MODULE_DAILY_LOGS) {
+            $this->generateDailyLogProposals();
 
             return;
         }
@@ -470,9 +492,296 @@ class ModuleAiGeneratorModal extends Component
         $this->resetValidation('taskProposals');
     }
 
+    public function createGeneratedDailyLogs(): void
+    {
+        Gate::authorize('use-ai');
+        Gate::authorize('create', DailyLog::class);
+
+        $this->resetValidation();
+        $this->errorMessage = null;
+
+        if (
+            $this->module !== AiModuleGeneratorService::MODULE_DAILY_LOGS
+            || ! $this->hasDailyLogPreview
+            || $this->dailyLogDays === []
+        ) {
+            $this->failWith('No hay días propuestos para registrar. Genera una nueva propuesta.');
+
+            return;
+        }
+
+        $selectedDays = [];
+
+        foreach ($this->dailyLogDays as $day) {
+            if (! is_array($day) || ! (bool) ($day['selected'] ?? false)) {
+                continue;
+            }
+
+            $selectedItems = [];
+
+            if (! (bool) ($day['isNonWorkingDay'] ?? false) && is_array($day['items'] ?? null)) {
+                foreach ($day['items'] as $item) {
+                    if (! is_array($item) || ! (bool) ($item['selected'] ?? true)) {
+                        continue;
+                    }
+
+                    $item['selected'] = true;
+                    $selectedItems[] = $item;
+                }
+            }
+
+            $day['selected'] = true;
+            $day['items'] = $selectedItems;
+            $selectedDays[] = $day;
+        }
+
+        if ($selectedDays === []) {
+            $this->addError('dailyLogDays', 'Selecciona al menos un día para registrar en el seguimiento diario.');
+
+            return;
+        }
+
+        $selectedUpdates = [];
+
+        foreach ($this->dailyLogTaskUpdates as $update) {
+            if (! is_array($update) || ! (bool) ($update['selected'] ?? true)) {
+                continue;
+            }
+
+            $selectedUpdates[] = $update;
+        }
+
+        if ($selectedUpdates !== []) {
+            $taskIds = [];
+
+            foreach ($selectedUpdates as $update) {
+                $taskId = $update['task_id'] ?? null;
+
+                if (is_numeric($taskId)) {
+                    $taskIds[] = (int) $taskId;
+                }
+            }
+
+            $tasks = $taskIds !== []
+                ? RecordVisibility::apply(Task::query())
+                    ->whereIn('id', array_values(array_unique($taskIds)))
+                    ->get()
+                    ->keyBy('id')
+                : collect();
+
+            foreach ($selectedUpdates as $update) {
+                $taskId = $update['task_id'] ?? null;
+                $task = is_numeric($taskId) ? $tasks->get((int) $taskId) : null;
+
+                if ($task === null) {
+                    $this->failWith('Una de las tareas propuestas para actualizar ya no está disponible o fue eliminada. Vuelve a generar la propuesta.');
+
+                    return;
+                }
+
+                Gate::authorize('update', $task);
+            }
+        }
+
+        try {
+            $result = $this->generator->applyDailyLogs(
+                $selectedDays,
+                $selectedUpdates,
+                (int) Auth::id(),
+            );
+        } catch (AiException $exception) {
+            $this->failWith($exception->getMessage());
+
+            return;
+        } catch (ValidationException $exception) {
+            $message = (string) collect($exception->errors())->flatten()->first();
+            $this->failWith($message !== '' ? $message : 'Los días propuestos tienen datos incompletos. Revisa la propuesta e inténtalo nuevamente.');
+
+            return;
+        } catch (Throwable $exception) {
+            report($exception);
+            $this->failWith('Ocurrió un error inesperado al registrar el seguimiento diario. Inténtalo nuevamente.');
+
+            return;
+        }
+
+        $messageParts = [];
+
+        if ($result['created'] > 0) {
+            $messageParts[] = $result['created'] === 1
+                ? '1 día creado'
+                : sprintf('%d días creados', $result['created']);
+        }
+
+        if ($result['updated'] > 0) {
+            $messageParts[] = $result['updated'] === 1
+                ? '1 día actualizado'
+                : sprintf('%d días actualizados', $result['updated']);
+        }
+
+        $message = 'Seguimiento diario guardado: '.implode(' y ', $messageParts).'.';
+
+        if ($result['tasks_updated'] > 0) {
+            $message .= ' '.($result['tasks_updated'] === 1
+                ? 'Se actualizó el estado de 1 tarea.'
+                : sprintf('Se actualizó el estado de %d tareas.', $result['tasks_updated']));
+        }
+
+        if ($result['dates'] !== []) {
+            $this->dispatch('daily-logs-ai-applied', dates: $result['dates']);
+        } else {
+            $this->dispatch('refresh-module-data');
+        }
+
+        $this->dispatch('toast', type: 'success', message: $message);
+
+        $this->showModal = false;
+        $this->prompt = '';
+        $this->cleanupState();
+    }
+
+    public function updatedDailyLogDays(mixed $value, ?string $key = null): void
+    {
+        if ($key === null || $this->module !== AiModuleGeneratorService::MODULE_DAILY_LOGS) {
+            return;
+        }
+
+        if (preg_match('/^(\d+)\.items\.(\d+)\.(task_id|project_id|minutes|start_time|end_time)$/', $key, $matches) !== 1) {
+            return;
+        }
+
+        $dayIndex = (int) $matches[1];
+        $itemIndex = (int) $matches[2];
+        $field = $matches[3];
+
+        if (
+            ! isset($this->dailyLogDays[$dayIndex]['items'][$itemIndex])
+            || ! is_array($this->dailyLogDays[$dayIndex]['items'][$itemIndex])
+        ) {
+            return;
+        }
+
+        if ($field === 'minutes') {
+            $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['minutes'] = max(0, min(1440, (int) $value));
+            $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['manual_minutes'] = true;
+
+            return;
+        }
+
+        if ($field === 'start_time' || $field === 'end_time') {
+            if (! empty($this->dailyLogDays[$dayIndex]['items'][$itemIndex]['manual_minutes'])) {
+                return;
+            }
+
+            $item = $this->dailyLogDays[$dayIndex]['items'][$itemIndex];
+            $minutes = DailyLogItem::calculateMinutes(
+                filled($item['start_time'] ?? null) ? (string) $item['start_time'] : null,
+                filled($item['end_time'] ?? null) ? (string) $item['end_time'] : null,
+            );
+
+            if ($minutes !== null) {
+                $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['minutes'] = $minutes;
+            }
+
+            return;
+        }
+
+        $item = $this->dailyLogDays[$dayIndex]['items'][$itemIndex];
+
+        if ($field === 'task_id') {
+            $taskId = trim((string) $value);
+
+            if ($taskId === '' || ! ctype_digit($taskId)) {
+                $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['task_id'] = '';
+                $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['task_hint'] = '';
+
+                return;
+            }
+
+            $task = RecordVisibility::apply(Task::query())->find((int) $taskId);
+
+            if ($task === null) {
+                $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['task_id'] = '';
+                $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['task_hint'] = '';
+
+                return;
+            }
+
+            $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['task_id'] = (string) $task->id;
+            $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['project_id'] = (string) $task->project_id;
+
+            if (trim((string) ($item['activity'] ?? '')) === '') {
+                $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['activity'] = (string) $task->title;
+            }
+
+            $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['task_hint'] = '';
+
+            return;
+        }
+
+        $projectId = trim((string) $value);
+        $projectId = ctype_digit($projectId) ? $projectId : '';
+        $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['project_id'] = $projectId;
+        $taskId = (int) ($item['task_id'] ?? 0);
+
+        if ($taskId > 0) {
+            $taskProjectId = RecordVisibility::apply(Task::query())
+                ->whereKey($taskId)
+                ->value('project_id');
+
+            if ($taskProjectId === null || (string) $taskProjectId !== $projectId) {
+                $this->dailyLogDays[$dayIndex]['items'][$itemIndex]['task_id'] = '';
+            }
+        }
+    }
+
+    public function selectAllDailyLogDays(bool $selected = true): void
+    {
+        Gate::authorize('use-ai');
+
+        if (! $this->hasDailyLogPreview) {
+            return;
+        }
+
+        foreach ($this->dailyLogDays as $index => $day) {
+            if (is_array($day)) {
+                $this->dailyLogDays[$index]['selected'] = $selected;
+            }
+        }
+
+        $this->resetValidation('dailyLogDays');
+    }
+
+    public function selectAllDailyLogTaskUpdates(bool $selected = true): void
+    {
+        Gate::authorize('use-ai');
+
+        if (! $this->hasDailyLogPreview) {
+            return;
+        }
+
+        foreach ($this->dailyLogTaskUpdates as $index => $update) {
+            if (is_array($update)) {
+                $this->dailyLogTaskUpdates[$index]['selected'] = $selected;
+            }
+        }
+
+        $this->resetValidation('dailyLogTaskUpdates');
+    }
+
+    public function backToDailyLogForm(): void
+    {
+        Gate::authorize('use-ai');
+
+        $this->resetDailyLogPreview();
+        $this->resetValidation();
+        $this->errorMessage = null;
+    }
+
     public function render(): View
     {
         $isTasksModule = $this->module === AiModuleGeneratorService::MODULE_TASKS;
+        $isDailyLogsModule = $this->module === AiModuleGeneratorService::MODULE_DAILY_LOGS;
         $projects = ($this->showModal && $this->allowsProject)
             ? RecordVisibility::apply(Project::query())
                 ->orderBy('name')
@@ -497,11 +806,19 @@ class ModuleAiGeneratorModal extends Component
             }
         }
 
+        $previewTasks = ($this->showModal && $isDailyLogsModule)
+            ? RecordVisibility::apply(Task::query())
+                ->orderBy('code')
+                ->get(['id', 'project_id', 'code', 'title', 'status'])
+            : collect();
+
         return view('livewire.ai.module-ai-generator-modal', [
             'projects' => $projects,
             'isTasksModule' => $isTasksModule,
+            'isDailyLogsModule' => $isDailyLogsModule,
             'requirementSpecs' => $requirementSpecs,
             'selectedRequirementSpec' => $selectedRequirementSpec,
+            'previewTasks' => $previewTasks,
         ]);
     }
 
@@ -674,10 +991,117 @@ class ModuleAiGeneratorModal extends Component
         $this->hasTaskPreview = true;
     }
 
+    private function generateDailyLogProposals(): void
+    {
+        $this->resetValidation();
+        $this->errorMessage = null;
+        $this->resetDailyLogPreview();
+        $this->prompt = trim($this->prompt);
+        $this->projectId = trim($this->projectId);
+        $this->model = trim($this->model);
+
+        $rules = [
+            'prompt' => ['required', 'string', 'max:8000'],
+            'model' => ['required', 'string', 'max:200'],
+        ];
+
+        if (filled($this->projectId)) {
+            $rules['projectId'] = [
+                'integer',
+                Rule::exists('projects', 'id')
+                    ->whereNull('deleted_at')
+                    ->where(fn ($query) => RecordVisibility::apply($query)),
+            ];
+        }
+
+        $this->validate($rules, [
+            'prompt.required' => 'Describe el resumen de actividades que deseas registrar en el seguimiento diario.',
+            'prompt.max' => 'La descripción no puede superar los 8000 caracteres.',
+            'model.required' => 'Selecciona o escribe un modelo de IA.',
+            'projectId.integer' => 'El proyecto seleccionado no es válido.',
+            'projectId.exists' => 'El proyecto seleccionado no existe o fue eliminado.',
+        ]);
+
+        if ($this->models !== [] && ! in_array($this->model, $this->models, true)) {
+            $this->addError('model', 'El modelo seleccionado no está disponible. Actualiza el listado de modelos.');
+
+            return;
+        }
+
+        $projectId = filled($this->projectId) ? (int) $this->projectId : null;
+        session([self::SESSION_MODEL => $this->model]);
+
+        $contextText = '';
+
+        if ($this->contextFiles !== []) {
+            try {
+                $context = $this->extractor->extractMany($this->contextFiles, 'contextFiles');
+                $contextText = (string) $context['combined'];
+
+                if ((bool) ($context['truncated'] ?? false)) {
+                    $this->addError(
+                        'contextFiles',
+                        'El documento es demasiado extenso y su contenido se recortaría. Divide el archivo o reduce su tamaño para conservar todos los requisitos.',
+                    );
+
+                    return;
+                }
+            } catch (ValidationException $exception) {
+                $this->addErrorsFromValidation($exception, 'contextFiles');
+
+                return;
+            }
+        }
+
+        try {
+            $proposals = $this->generator->generateDailyLogs(
+                $this->prompt,
+                (int) Auth::id(),
+                $projectId,
+                $contextText,
+                $this->model,
+            );
+        } catch (AiException $exception) {
+            $this->failWith($exception->getMessage());
+
+            return;
+        } catch (ValidationException $exception) {
+            $message = (string) collect($exception->errors())->flatten()->first();
+            $this->failWith($message !== '' ? $message : 'La IA devolvió datos incompletos. Intenta describir mejor la solicitud.');
+
+            return;
+        } catch (Throwable $exception) {
+            report($exception);
+            $this->failWith('Ocurrió un error inesperado al generar con IA. Inténtalo nuevamente.');
+
+            return;
+        }
+
+        $days = is_array($proposals['days'] ?? null) ? $proposals['days'] : [];
+        $taskUpdates = is_array($proposals['task_updates'] ?? null) ? $proposals['task_updates'] : [];
+
+        if ($days === []) {
+            $this->failWith('La IA no devolvió días válidos para el seguimiento diario. Intenta describir mejor la solicitud.');
+
+            return;
+        }
+
+        $this->dailyLogDays = array_values($days);
+        $this->dailyLogTaskUpdates = array_values($taskUpdates);
+        $this->hasDailyLogPreview = true;
+    }
+
     private function resetTaskPreview(): void
     {
         $this->taskProposals = [];
         $this->hasTaskPreview = false;
+    }
+
+    private function resetDailyLogPreview(): void
+    {
+        $this->dailyLogDays = [];
+        $this->dailyLogTaskUpdates = [];
+        $this->hasDailyLogPreview = false;
     }
 
     private function syncRequirementSpecSelection(): void
@@ -730,6 +1154,7 @@ class ModuleAiGeneratorModal extends Component
     private function cleanupState(): void
     {
         $this->resetTaskPreview();
+        $this->resetDailyLogPreview();
 
         foreach ($this->contextFiles as $file) {
             if ($file instanceof UploadedFile) {
