@@ -13,6 +13,7 @@ use App\Models\MeetingMinute;
 use App\Models\Project;
 use App\Models\SoftwareRequirementSpec;
 use App\Models\Task;
+use App\Support\RecordVisibility;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -52,7 +53,7 @@ class AiModuleGeneratorService
             'plural' => 'Tareas',
             'requires_project' => true,
             'allows_project' => true,
-            'hint' => 'Ej.: Crea una tarea de alta prioridad para diseñar el módulo de reportes con fecha límite el 20 de diciembre de 2026.',
+            'hint' => 'Ej.: Genera las tareas del ERS del proyecto y agrega una tarea de pruebas con fecha límite el 20 de diciembre de 2026.',
         ],
         self::MODULE_DAILY_LOGS => [
             'label' => 'Seguimiento diario',
@@ -169,6 +170,173 @@ class AiModuleGeneratorService
             'data' => $normalized,
             'raw' => $response['raw'],
         ];
+    }
+
+    /**
+     * Generates multiple task proposals from a project, its selected ERS and optional user instructions.
+     *
+     * @return array<int, array{title: string, description: string, priority: string, status: string, dueDate: string, requirement_spec_id: ?int, requirement_type: ?string, requirement_code: ?string, requirement_name: ?string, source: string}>
+     *
+     * @throws AiException
+     */
+    public function generateTasks(
+        Project $project,
+        ?SoftwareRequirementSpec $requirementSpec,
+        string $prompt,
+        string $contextText = '',
+        ?string $model = null,
+    ): array {
+        $systemPrompt = $this->taskBatchSystemPrompt($project, $requirementSpec);
+        $promptText = trim($prompt);
+
+        if ($promptText === '') {
+            $promptText = $requirementSpec !== null
+                ? 'Genera una tarea por cada requisito funcional y no funcional del ERS y las tareas adicionales necesarias para completar el proyecto.'
+                : 'Genera las tareas necesarias para completar el proyecto.';
+        }
+
+        $userContent = 'Solicitud del usuario:'."\n".$promptText;
+        $requirementRows = $this->requirementRows($requirementSpec);
+
+        if ($requirementSpec !== null) {
+            $functionalCount = count(array_filter(
+                $requirementRows,
+                static fn (array $row): bool => $row['type'] === Task::REQUIREMENT_TYPE_FUNCTIONAL,
+            ));
+            $nonFunctionalCount = count($requirementRows) - $functionalCount;
+
+            $userContent .= "\n\nContexto del ERS seleccionado:\n".$this->requirementSpecContext($requirementSpec);
+            $userContent .= "\n\nCobertura obligatoria: incluye una tarea para cada uno de los {$functionalCount} requisitos funcionales y {$nonFunctionalCount} requisitos no funcionales del ERS, además de las tareas adicionales que se requieran.";
+        }
+
+        if (trim($contextText) !== '') {
+            $userContent .= "\n\nContexto de archivos adjuntos:\n".trim($contextText);
+        }
+
+        $response = $this->aiClient->chatJson(
+            [
+                ['role' => 'system', 'content' => $systemPrompt],
+                ['role' => 'user', 'content' => $userContent],
+            ],
+            (string) ($model ?? ''),
+            (float) config('ai.temperature', 0.2),
+        );
+
+        $rawTasks = $this->extractGeneratedTasks($response['data'] ?? []);
+        $lookup = $this->requirementLookup($requirementSpec);
+        $requirementProposals = [];
+        $extraProposals = [];
+        $seenExtraTitles = [];
+
+        foreach ($rawTasks as $rawTask) {
+            if (! is_array($rawTask)) {
+                continue;
+            }
+
+            $proposal = $this->normalizeGeneratedTaskProposal($rawTask, $requirementSpec, $lookup);
+
+            if ($proposal === null) {
+                continue;
+            }
+
+            $requirementKey = $proposal['requirement_code'] !== null && $proposal['requirement_type'] !== null
+                ? $proposal['requirement_type'].'|'.Str::upper((string) $proposal['requirement_code'])
+                : null;
+
+            if ($requirementKey !== null) {
+                if (! isset($requirementProposals[$requirementKey])) {
+                    $requirementProposals[$requirementKey] = $proposal;
+                }
+
+                continue;
+            }
+
+            $titleKey = mb_strtolower(trim($proposal['title']));
+
+            if ($titleKey === '' || isset($seenExtraTitles[$titleKey])) {
+                continue;
+            }
+
+            $seenExtraTitles[$titleKey] = true;
+            $extraProposals[] = $proposal;
+        }
+
+        $proposals = [];
+
+        if ($requirementSpec !== null) {
+            foreach ($requirementRows as $row) {
+                $key = $row['type'].'|'.Str::upper($row['code']);
+                $proposals[] = $requirementProposals[$key]
+                    ?? $this->buildRequirementTaskProposal($requirementSpec, $row);
+            }
+        }
+
+        foreach ($extraProposals as $extraProposal) {
+            $proposals[] = $extraProposal;
+        }
+
+        if ($proposals === []) {
+            throw new AiException('La IA no devolvió tareas válidas. Intenta describir mejor la solicitud.');
+        }
+
+        return array_values($proposals);
+    }
+
+    /**
+     * Creates all selected task proposals atomically for a project.
+     *
+     * @param  array<int, array<string, mixed>>  $proposals
+     * @return array{count: int, codes: array<int, string>}
+     *
+     * @throws AiException
+     */
+    public function createTasks(array $proposals, int $projectId, int $userId): array
+    {
+        $project = $this->resolveProject($projectId, true);
+        $normalized = [];
+
+        foreach ($proposals as $proposal) {
+            if (! is_array($proposal)) {
+                continue;
+            }
+
+            if (array_key_exists('selected', $proposal) && ! (bool) $proposal['selected']) {
+                continue;
+            }
+
+            $normalized[] = $this->normalizeTaskProposalForCreation($proposal, $project);
+        }
+
+        if ($normalized === []) {
+            throw new AiException('Selecciona al menos una tarea para crear.');
+        }
+
+        return DB::transaction(function () use ($normalized, $project, $userId): array {
+            $codes = [];
+
+            foreach ($normalized as $data) {
+                $task = Task::query()->create([
+                    'project_id' => $project->id,
+                    'requirement_spec_id' => $data['requirement_spec_id'],
+                    'requirement_type' => $data['requirement_type'],
+                    'requirement_code' => $data['requirement_code'],
+                    'code' => $this->generateTaskCode($project),
+                    'title' => $data['title'],
+                    'description' => $data['description'] !== '' ? $data['description'] : null,
+                    'priority' => $data['priority'],
+                    'status' => $data['status'],
+                    'due_date' => $data['dueDate'] !== '' ? $data['dueDate'] : null,
+                    'created_by' => $userId,
+                ]);
+
+                $codes[] = (string) $task->code;
+            }
+
+            return [
+                'count' => count($codes),
+                'codes' => $codes,
+            ];
+        });
     }
 
     /**
@@ -1570,6 +1738,497 @@ JSON,
         } while (Task::withTrashed()->where('code', $candidate)->exists());
 
         return $candidate;
+    }
+
+    private function taskBatchSystemPrompt(Project $project, ?SoftwareRequirementSpec $requirementSpec): string
+    {
+        $today = Carbon::today()->toDateString();
+        $projectContext = $this->projectContextLine($project);
+        $ersRules = $requirementSpec !== null
+            ? "- El ERS seleccionado contiene requisitos funcionales y no funcionales. Debes devolver exactamente una tarea por cada requisito listado, sin omitir ninguno.\n"
+                ."- En las tareas de requisitos usa requirement_type exactamente como \"functional\" o \"non_functional\" y requirement_code con el código exacto del requisito (por ejemplo \"RF-01\" o \"RNF-01\").\n"
+                ."- Además de las tareas de requisitos, agrega las tareas adicionales necesarias para cumplir la solicitud del usuario y completar el proyecto (por ejemplo análisis, configuración, pruebas o despliegue), sin duplicar tareas de requisitos.\n"
+                .'- Para las tareas adicionales que no correspondan a un requisito usa requirement_type: null y requirement_code: null.'
+            : "- No hay un ERS seleccionado. Genera todas las tareas independientes que sean necesarias según la solicitud y el contexto.\n"
+                .'- Usa requirement_type: null y requirement_code: null en todas las tareas.';
+
+        return <<<PROMPT
+Eres un asistente experto en planificación de proyectos de software. Debes preparar una propuesta de VARIAS tareas para el proyecto indicado en el sistema interno de gestión y seguimiento de proyectos.
+
+Fecha actual: {$today}.
+{$projectContext}
+
+Devuelve ÚNICAMENTE un objeto JSON válido con este esquema exacto, sin texto adicional, sin bloques markdown y sin campos extra:
+{
+  "tasks": [
+    {
+      "title": "Título breve de la tarea",
+      "description": "Descripción detallada de la tarea o null",
+      "priority": "high | medium | low",
+      "status": "pending | in_progress | review | done",
+      "due_date": "YYYY-MM-DD o null",
+      "requirement_type": "functional | non_functional | null",
+      "requirement_code": "RF-01 o null"
+    }
+  ]
+}
+
+Reglas obligatorias:
+- Usa textos en español para title y description.
+- priority debe ser high (Alta), medium (Media) o low (Baja).
+- status debe ser pending (Pendiente), in_progress (En progreso), review (En revisión) o done (Completada). Para tareas nuevas usa pending salvo que el usuario indique otro estado.
+- due_date debe estar en formato YYYY-MM-DD o null si no se indicó fecha.
+- No inventes códigos internos de tareas ni project_id; el sistema los asigna.
+- No repitas tareas ni requisitos.
+{$ersRules}
+- Devuelve al menos una tarea en el arreglo "tasks".
+PROMPT;
+    }
+
+    private function requirementSpecContext(SoftwareRequirementSpec $spec): string
+    {
+        $lines = [
+            sprintf('Documento ERS: %s %s — %s', $spec->code, $spec->version, $spec->title),
+        ];
+
+        if (filled($spec->system_purpose)) {
+            $lines[] = 'Propósito del sistema: '.Str::limit(trim((string) $spec->system_purpose), 700, '');
+        }
+
+        if (filled($spec->scope_summary)) {
+            $lines[] = 'Resumen del alcance: '.Str::limit(trim((string) $spec->scope_summary), 1000, '');
+        }
+
+        $scopeModules = is_array($spec->scope_modules) ? $spec->scope_modules : [];
+        $moduleLines = [];
+
+        foreach ($scopeModules as $module) {
+            if (! is_array($module)) {
+                continue;
+            }
+
+            $name = trim((string) ($module['module'] ?? ''));
+
+            if ($name === '') {
+                continue;
+            }
+
+            $description = trim((string) ($module['scope_description'] ?? ''));
+            $description = preg_replace('/\s+/', ' ', $description) ?? $description;
+            $moduleLines[] = '- '.$name.($description !== '' ? ': '.Str::limit($description, 300, '') : '');
+        }
+
+        if ($moduleLines !== []) {
+            $lines[] = "Módulos de alcance:\n".implode("\n", $moduleLines);
+        }
+
+        $requirementFields = [
+            ['label' => 'Requisitos funcionales', 'field' => 'functional_requirements'],
+            ['label' => 'Requisitos no funcionales', 'field' => 'non_functional_requirements'],
+        ];
+
+        foreach ($requirementFields as $config) {
+            $rows = is_array($spec->{$config['field']}) ? $spec->{$config['field']} : [];
+            $lines[] = $config['label'].' ('.count($rows).'):';
+
+            if ($rows === []) {
+                $lines[] = '- (sin requisitos)';
+
+                continue;
+            }
+
+            foreach ($rows as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $code = trim((string) ($row['code'] ?? ''));
+
+                if ($code === '') {
+                    continue;
+                }
+
+                $name = trim((string) ($row['name'] ?? ''));
+                $priority = trim((string) ($row['priority'] ?? ''));
+                $description = trim((string) ($row['description'] ?? ''));
+                $description = preg_replace('/\s+/', ' ', $description) ?? $description;
+                $line = '- '.$code;
+
+                if ($name !== '') {
+                    $line .= ' | '.$name;
+                }
+
+                if ($priority !== '') {
+                    $line .= ' | Prioridad: '.$priority;
+                }
+
+                if ($description !== '') {
+                    $line .= ' | '.Str::limit($description, 500, '');
+                }
+
+                $lines[] = $line;
+            }
+        }
+
+        $businessRules = is_array($spec->business_rules) ? $spec->business_rules : [];
+        $ruleLines = [];
+
+        foreach ($businessRules as $rule) {
+            if (! is_array($rule)) {
+                continue;
+            }
+
+            $code = trim((string) ($rule['code'] ?? ''));
+            $name = trim((string) ($rule['name'] ?? ''));
+            $definition = trim((string) ($rule['definition'] ?? ''));
+
+            if ($code === '' && $name === '' && $definition === '') {
+                continue;
+            }
+
+            $definition = preg_replace('/\s+/', ' ', $definition) ?? $definition;
+            $ruleLines[] = '- '.trim(
+                $code
+                .($name !== '' ? ' | '.$name : '')
+                .($definition !== '' ? ' | '.Str::limit($definition, 300, '') : ''),
+            );
+        }
+
+        if ($ruleLines !== []) {
+            $lines[] = "Reglas de negocio (contexto para tareas adicionales):\n".implode("\n", $ruleLines);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function extractGeneratedTasks(mixed $payload): array
+    {
+        if (! is_array($payload)) {
+            return [];
+        }
+
+        if (array_is_list($payload)) {
+            return array_values(array_filter($payload, 'is_array'));
+        }
+
+        foreach (['tasks', 'tareas', 'items', 'data', 'result'] as $key) {
+            if (! array_key_exists($key, $payload) || ! is_array($payload[$key])) {
+                continue;
+            }
+
+            $candidate = $payload[$key];
+
+            if ($candidate === []) {
+                return [];
+            }
+
+            if (array_is_list($candidate)) {
+                return array_values(array_filter($candidate, 'is_array'));
+            }
+
+            if (isset($candidate['title']) || isset($candidate['titulo'])) {
+                return [$candidate];
+            }
+
+            $nested = $this->extractGeneratedTasks($candidate);
+
+            if ($nested !== []) {
+                return $nested;
+            }
+        }
+
+        if (isset($payload['title']) || isset($payload['titulo'])) {
+            return [$payload];
+        }
+
+        return [];
+    }
+
+    /**
+     * @return array<int, array{type: string, code: string, name: string, description: string, priority: string}>
+     */
+    private function requirementRows(?SoftwareRequirementSpec $spec): array
+    {
+        if ($spec === null) {
+            return [];
+        }
+
+        $rows = [];
+        $seen = [];
+        $fields = [
+            Task::REQUIREMENT_TYPE_FUNCTIONAL => 'functional_requirements',
+            Task::REQUIREMENT_TYPE_NON_FUNCTIONAL => 'non_functional_requirements',
+        ];
+
+        foreach ($fields as $type => $field) {
+            $items = $spec->{$field};
+
+            if (! is_array($items)) {
+                continue;
+            }
+
+            foreach ($items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+
+                $code = trim((string) ($item['code'] ?? ''));
+
+                if ($code === '') {
+                    continue;
+                }
+
+                $key = $type.'|'.Str::upper($code);
+
+                if (isset($seen[$key])) {
+                    continue;
+                }
+
+                $seen[$key] = true;
+                $rows[] = [
+                    'type' => $type,
+                    'code' => $code,
+                    'name' => trim((string) ($item['name'] ?? '')),
+                    'description' => trim((string) ($item['description'] ?? '')),
+                    'priority' => trim((string) ($item['priority'] ?? '')),
+                ];
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return array{by_type_code: array<string, array{spec_id: int, type: string, code: string, name: string, priority: string}>, by_code: array<string, array{spec_id: int, type: string, code: string, name: string, priority: string}>}
+     */
+    private function requirementLookup(?SoftwareRequirementSpec $spec): array
+    {
+        $byTypeCode = [];
+        $byCode = [];
+
+        if ($spec === null) {
+            return ['by_type_code' => $byTypeCode, 'by_code' => $byCode];
+        }
+
+        foreach ($this->requirementRows($spec) as $row) {
+            $entry = [
+                'spec_id' => (int) $spec->id,
+                'type' => $row['type'],
+                'code' => $row['code'],
+                'name' => $row['name'],
+                'priority' => $row['priority'],
+            ];
+            $codeUpper = Str::upper($row['code']);
+            $byTypeCode[$row['type'].'|'.$codeUpper] = $entry;
+            $byCode[$codeUpper] ??= $entry;
+        }
+
+        return ['by_type_code' => $byTypeCode, 'by_code' => $byCode];
+    }
+
+    private function normalizeRequirementType(string $value): ?string
+    {
+        return match (mb_strtolower(trim($value))) {
+            'functional', 'funcional', 'rf', 'requisito funcional', 'requisito_funcional' => Task::REQUIREMENT_TYPE_FUNCTIONAL,
+            'non_functional', 'non-functional', 'non functional', 'no funcional', 'no_funcional', 'no-funcional', 'rnf', 'requisito no funcional' => Task::REQUIREMENT_TYPE_NON_FUNCTIONAL,
+            default => null,
+        };
+    }
+
+    private function normalizeTaskStatusValue(mixed $value): string
+    {
+        return match (mb_strtolower(trim($this->str($value)))) {
+            'pendiente', 'pending', 'por hacer', 'to do', 'todo', 'open', 'abierta', 'nueva' => Task::STATUS_PENDING,
+            'en progreso', 'en_progreso', 'in_progress', 'in-progress', 'progress', 'en curso', 'progreso' => Task::STATUS_IN_PROGRESS,
+            'en revisión', 'en_revision', 'en_revisión', 'revisión', 'revision', 'review', 'en review' => Task::STATUS_REVIEW,
+            'completada', 'completado', 'done', 'completed', 'finalizada', 'finalizado' => Task::STATUS_DONE,
+            default => Task::STATUS_PENDING,
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @param  array{by_type_code: array<string, array{spec_id: int, type: string, code: string, name: string, priority: string}>, by_code: array<string, array{spec_id: int, type: string, code: string, name: string, priority: string}>}  $lookup
+     * @return array{title: string, description: string, priority: string, status: string, dueDate: string, requirement_spec_id: ?int, requirement_type: ?string, requirement_code: ?string, requirement_name: ?string, source: string}|null
+     */
+    private function normalizeGeneratedTaskProposal(array $raw, ?SoftwareRequirementSpec $spec, array $lookup): ?array
+    {
+        $title = trim((string) ($raw['title'] ?? $raw['titulo'] ?? $raw['name'] ?? ''));
+
+        if ($title === '') {
+            return null;
+        }
+
+        $title = Str::limit($title, 180, '');
+        $description = $this->str($raw['description'] ?? $raw['descripcion'] ?? '');
+        $description = $description !== '' ? Str::limit($description, 5000, '') : '';
+        $dueDate = $this->dateVal($raw['due_date'] ?? $raw['dueDate'] ?? $raw['fecha_limite'] ?? null) ?? '';
+
+        if ($dueDate !== '' && ! $this->isValidDateString($dueDate)) {
+            $dueDate = '';
+        }
+
+        $requirement = null;
+        $rawCode = $this->str($raw['requirement_code'] ?? $raw['requirementCode'] ?? $raw['codigo_requisito'] ?? '');
+        $rawType = $this->str($raw['requirement_type'] ?? $raw['requirementType'] ?? $raw['tipo_requisito'] ?? '');
+
+        if ($spec !== null && $rawCode !== '') {
+            $codeUpper = Str::upper($rawCode);
+            $normalizedType = $this->normalizeRequirementType($rawType);
+            $candidate = $normalizedType !== null
+                ? ($lookup['by_type_code'][$normalizedType.'|'.$codeUpper] ?? null)
+                : null;
+
+            if ($candidate === null) {
+                $candidate = $lookup['by_code'][$codeUpper] ?? null;
+            }
+
+            $requirement = $candidate;
+        }
+
+        $defaultPriority = $requirement !== null && $requirement['priority'] !== ''
+            ? $this->normalizeLowMediumHigh($requirement['priority'], Task::PRIORITY_MEDIUM)
+            : Task::PRIORITY_MEDIUM;
+        $priority = $this->normalizeLowMediumHigh(
+            $this->str($raw['priority'] ?? $raw['prioridad'] ?? ''),
+            $defaultPriority,
+        );
+        $status = $this->normalizeTaskStatusValue($raw['status'] ?? $raw['estado'] ?? Task::STATUS_PENDING);
+
+        return [
+            'title' => $title,
+            'description' => $description,
+            'priority' => $priority,
+            'status' => $status,
+            'dueDate' => $dueDate,
+            'requirement_spec_id' => $requirement['spec_id'] ?? null,
+            'requirement_type' => $requirement['type'] ?? null,
+            'requirement_code' => $requirement['code'] ?? null,
+            'requirement_name' => $requirement['name'] ?? null,
+            'source' => 'ai',
+        ];
+    }
+
+    /**
+     * @param  array{type: string, code: string, name: string, description: string, priority: string}  $row
+     * @return array{title: string, description: string, priority: string, status: string, dueDate: string, requirement_spec_id: int, requirement_type: string, requirement_code: string, requirement_name: string, source: string}
+     */
+    private function buildRequirementTaskProposal(SoftwareRequirementSpec $spec, array $row): array
+    {
+        $title = $row['name'] !== ''
+            ? sprintf('Implementar %s: %s', $row['code'], $row['name'])
+            : sprintf('Implementar requisito %s', $row['code']);
+        $description = $row['description'];
+
+        if ($description === '') {
+            $description = sprintf(
+                'Tarea correspondiente al requisito %s del ERS %s %s.',
+                $row['code'],
+                $spec->code,
+                $spec->version,
+            );
+        }
+
+        return [
+            'title' => Str::limit($title, 180, ''),
+            'description' => Str::limit($description, 5000, ''),
+            'priority' => $this->normalizeLowMediumHigh($row['priority'], Task::PRIORITY_MEDIUM),
+            'status' => Task::STATUS_PENDING,
+            'dueDate' => '',
+            'requirement_spec_id' => (int) $spec->id,
+            'requirement_type' => $row['type'],
+            'requirement_code' => $row['code'],
+            'requirement_name' => $row['name'],
+            'source' => 'ers',
+        ];
+    }
+
+    private function isValidDateString(string $value): bool
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+            return false;
+        }
+
+        $date = \DateTime::createFromFormat('!Y-m-d', $value);
+
+        return $date !== false && $date->format('Y-m-d') === $value;
+    }
+
+    /**
+     * @param  array<string, mixed>  $proposal
+     * @return array{title: string, description: string, priority: string, status: string, dueDate: string, requirement_spec_id: ?int, requirement_type: ?string, requirement_code: ?string}
+     */
+    private function normalizeTaskProposalForCreation(array $proposal, Project $project): array
+    {
+        $title = $this->str($proposal['title'] ?? '');
+        $description = $this->str($proposal['description'] ?? '');
+        $priority = $this->str($proposal['priority'] ?? '');
+        $status = $this->str($proposal['status'] ?? '');
+        $dueDate = $this->str($proposal['dueDate'] ?? $proposal['due_date'] ?? '');
+
+        $this->validateOrFail([
+            'title' => $title,
+            'description' => $description !== '' ? $description : null,
+            'priority' => $priority,
+            'status' => $status,
+            'dueDate' => $dueDate !== '' ? $dueDate : null,
+        ], [
+            'title' => ['required', 'string', 'max:180'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'priority' => ['required', 'string', Rule::in(array_keys(Task::priorities()))],
+            'status' => ['required', 'string', Rule::in(array_keys(Task::statuses()))],
+            'dueDate' => ['nullable', 'date_format:Y-m-d'],
+        ], [
+            'title.required' => 'Todas las tareas propuestas deben tener un título.',
+            'title.max' => 'El título de una tarea propuesta no puede superar los 180 caracteres.',
+            'description.max' => 'La descripción de una tarea propuesta no puede superar los 5000 caracteres.',
+            'priority.in' => 'La prioridad de una tarea propuesta no es válida.',
+            'status.in' => 'El estado de una tarea propuesta no es válido.',
+            'dueDate.date_format' => 'La fecha límite de una tarea propuesta no tiene un formato válido.',
+        ]);
+
+        $requirementSpecId = null;
+        $requirementType = null;
+        $requirementCode = null;
+        $rawSpecId = $proposal['requirement_spec_id'] ?? null;
+        $rawType = $this->str($proposal['requirement_type'] ?? '');
+        $rawCode = $this->str($proposal['requirement_code'] ?? '');
+
+        if (filled($rawSpecId) || $rawType !== '' || $rawCode !== '') {
+            $specId = is_numeric($rawSpecId) ? (int) $rawSpecId : 0;
+            $type = $this->normalizeRequirementType($rawType);
+            $spec = $specId > 0
+                ? RecordVisibility::apply(SoftwareRequirementSpec::query())
+                    ->where('project_id', $project->id)
+                    ->find($specId)
+                : null;
+            $lookup = $this->requirementLookup($spec);
+            $entry = $spec !== null && $type !== null && $rawCode !== ''
+                ? ($lookup['by_type_code'][$type.'|'.Str::upper($rawCode)] ?? null)
+                : null;
+
+            if ($entry === null) {
+                throw new AiException('Una de las tareas tiene un requisito asociado que ya no está disponible en el ERS del proyecto. Vuelve a generar la propuesta.');
+            }
+
+            $requirementSpecId = $entry['spec_id'];
+            $requirementType = $entry['type'];
+            $requirementCode = $entry['code'];
+        }
+
+        return [
+            'title' => $title,
+            'description' => $description,
+            'priority' => $priority,
+            'status' => $status,
+            'dueDate' => $dueDate,
+            'requirement_spec_id' => $requirementSpecId,
+            'requirement_type' => $requirementType,
+            'requirement_code' => $requirementCode,
+        ];
     }
 
     private function normalizeLowMediumHigh(string $value, string $default): string
