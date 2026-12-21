@@ -9,6 +9,20 @@
         ? 0
         : collect($items)->sum(fn ($item) => max(0, (int) ($item['minutes'] ?? 0)));
     $formTotalHours = round($formTotalMinutes / 60, 2);
+    $reportQueryUser = $canFilterByUser ? $selectedUser->id : null;
+    $pdfReportQuery = [
+        'start_date' => $startDate,
+        'end_date' => $endDate,
+    ];
+    $csvReportQuery = [
+        'start' => $startDate,
+        'end' => $endDate,
+    ];
+
+    if ($reportQueryUser !== null) {
+        $pdfReportQuery['user_id'] = $reportQueryUser;
+        $csvReportQuery['user_id'] = $reportQueryUser;
+    }
 
     $weekdayShortLabels = [0 => 'Dom', 1 => 'Lun', 2 => 'Mar', 3 => 'Mié', 4 => 'Jue', 5 => 'Vie', 6 => 'Sáb'];
     $monthShortLabels = [1 => 'Ene', 2 => 'Feb', 3 => 'Mar', 4 => 'Abr', 5 => 'May', 6 => 'Jun', 7 => 'Jul', 8 => 'Ago', 9 => 'Sep', 10 => 'Oct', 11 => 'Nov', 12 => 'Dic'];
@@ -126,6 +140,11 @@
                 @if($isCurrentWeek)
                     <x-glass-badge variant="primary">Semana actual</x-glass-badge>
                 @endif
+                @if($canFilterByUser)
+                    <x-glass-badge variant="neutral">
+                        Viendo: {{ $selectedUser->name }}{{ $isViewingOwnLogs ? ' (Tú)' : '' }}
+                    </x-glass-badge>
+                @endif
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end xl:justify-end">
@@ -163,6 +182,26 @@
                 </div>
 
                 <div class="flex flex-wrap items-end gap-2">
+                    @if($canFilterByUser)
+                        <div class="min-w-[14rem]">
+                            <label for="daily-logs-user-filter" class="{{ $smallLabelClass }}">Usuario</label>
+                            <select
+                                id="daily-logs-user-filter"
+                                wire:model.live="selectedUserId"
+                                class="{{ $compactInputClass }} {{ $errors->has('selectedUserId') ? $inputError : $inputNormal }}"
+                                @error('selectedUserId') aria-invalid="true" @enderror
+                            >
+                                @foreach($dailyLogUsers as $dailyLogUser)
+                                    <option value="{{ $dailyLogUser->id }}">
+                                        {{ $dailyLogUser->name }}{{ (int) $dailyLogUser->id === (int) auth()->id() ? ' (Tú)' : '' }}{{ filled($dailyLogUser->job_title) ? ' — '.$dailyLogUser->job_title : '' }}{{ ! $dailyLogUser->is_active ? ' · Desactivado' : '' }}
+                                    </option>
+                                @endforeach
+                            </select>
+                            @error('selectedUserId')
+                                <p class="mt-1 text-[10px] font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                            @enderror
+                        </div>
+                    @endif
                     <div class="min-w-[8.75rem]">
                         <label for="daily-logs-range-start" class="{{ $smallLabelClass }}">Desde</label>
                         <input
@@ -184,14 +223,17 @@
                     <x-glass-button variant="outline" size="sm" type="button" wire:click="applyDateRange" class="h-[34px]">
                         Aplicar
                     </x-glass-button>
-                    <x-glass-button variant="success" size="sm" type="button" wire:click="exportCsv" class="h-[34px] gap-2">
+                    <a
+                        href="{{ route('daily-logs.export', $csvReportQuery) }}"
+                        class="inline-flex h-[34px] items-center justify-center gap-2 rounded-xl border border-transparent bg-[var(--color-glass-success)] px-3 py-1.5 text-xs font-medium text-white transition-all duration-200 hover:bg-[#047857] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-success)] focus-visible:ring-offset-2"
+                    >
                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                         </svg>
                         Exportar CSV
-                    </x-glass-button>
+                    </a>
                     <a
-                        href="{{ route('daily-logs-report.generate', ['start_date' => $startDate, 'end_date' => $endDate]) }}"
+                        href="{{ route('daily-logs-report.generate', $pdfReportQuery) }}"
                         target="_blank"
                         rel="noopener"
                         class="inline-flex h-[34px] items-center justify-center gap-2 rounded-xl bg-[var(--color-glass-primary)] px-3 py-1.5 text-xs font-medium text-white transition-all duration-200 hover:bg-[#1d4ed8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] focus-visible:ring-offset-2"
@@ -202,7 +244,7 @@
                         Vista previa PDF
                     </a>
                     <a
-                        href="{{ route('daily-logs-report.generate', ['start_date' => $startDate, 'end_date' => $endDate, 'download' => 1]) }}"
+                        href="{{ route('daily-logs-report.generate', [...$pdfReportQuery, 'download' => 1]) }}"
                         class="inline-flex h-[34px] items-center justify-center gap-2 rounded-xl border border-[var(--color-glass-border)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--color-glass-text)] transition-all duration-200 hover:bg-[#f8fafc] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-glass-primary)] focus-visible:ring-offset-2"
                     >
                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
@@ -279,8 +321,12 @@
     <x-glass-card padding="p-0" class="shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-glass-border)]/50 px-5 py-4 md:px-6">
             <div>
-                <h2 class="text-sm font-semibold text-[var(--color-glass-text)]">Registros del periodo</h2>
-                <p class="mt-0.5 text-xs text-[var(--color-glass-text-muted)]">Actividades, horas y notas de cada día registrado.</p>
+                <h2 class="text-sm font-semibold text-[var(--color-glass-text)]">
+                    {{ $canFilterByUser && ! $isViewingOwnLogs ? 'Registros de '.$selectedUser->name : 'Registros del periodo' }}
+                </h2>
+                <p class="mt-0.5 text-xs text-[var(--color-glass-text-muted)]">
+                    {{ $canFilterByUser && ! $isViewingOwnLogs ? 'Consulta las actividades, horas y notas registradas por el usuario seleccionado.' : 'Actividades, horas y notas de cada día registrado.' }}
+                </p>
             </div>
             <div class="flex items-center gap-2">
                 <x-glass-badge variant="neutral">{{ $weeklyStats['registered_days'] }} día(s)</x-glass-badge>
@@ -297,16 +343,18 @@
                 </div>
                 <h3 class="text-base font-semibold text-[var(--color-glass-text)]">No hay registros en este rango</h3>
                 <p class="mt-1 max-w-sm text-sm text-[var(--color-glass-text-muted)]">
-                    Aún no has registrado días dentro del periodo seleccionado. Registra tu primer día para comenzar.
+                    {{ $isViewingOwnLogs ? 'Aún no has registrado días dentro del periodo seleccionado. Registra tu primer día para comenzar.' : $selectedUser->name.' no tiene días registrados en el periodo seleccionado.' }}
                 </p>
-                <div class="mt-5">
-                    <x-glass-button variant="primary" wire:click="openCreateModal" class="gap-2">
-                        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                        </svg>
-                        Registrar Día
-                    </x-glass-button>
-                </div>
+                @if($isViewingOwnLogs)
+                    <div class="mt-5">
+                        <x-glass-button variant="primary" wire:click="openCreateModal" class="gap-2">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                            </svg>
+                            Registrar Día
+                        </x-glass-button>
+                    </div>
+                @endif
             </div>
         @else
             <div class="divide-y divide-[var(--color-glass-border)]/50">

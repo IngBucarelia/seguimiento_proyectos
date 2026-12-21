@@ -20,6 +20,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 use Throwable;
 
 class DocumentPdfController extends Controller
@@ -96,15 +97,31 @@ class DocumentPdfController extends Controller
     {
         Gate::authorize('viewAny', DailyLog::class);
 
+        $validated = $request->validate([
+            'user_id' => ['nullable', 'integer', Rule::exists('users', 'id')],
+        ]);
+
         [$start, $end] = $this->resolveDateRange(
             $request->query('start_date'),
             $request->query('end_date'),
         );
 
-        $user = $request->user();
+        $authenticatedUser = $request->user();
+
+        if (! $authenticatedUser instanceof User) {
+            abort(403);
+        }
+
+        $user = $authenticatedUser;
+
+        if (isset($validated['user_id'])) {
+            abort_unless($authenticatedUser->hasRole('admin'), 403);
+
+            $user = User::query()->findOrFail((int) $validated['user_id']);
+        }
 
         $logs = DailyLog::query()
-            ->where('user_id', $user?->getKey())
+            ->where('user_id', $user->getKey())
             ->forDateRange($start->toDateString(), $end->toDateString())
             ->with(['items.project:id,code,name', 'items.task:id,code,title', 'user:id,name'])
             ->orderBy('date')

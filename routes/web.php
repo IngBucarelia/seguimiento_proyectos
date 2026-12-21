@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\DeployController;
 use App\Http\Controllers\DocumentPdf\DocumentPdfController;
+use App\Http\Controllers\Exports\DailyLogsExportController;
 use App\Livewire\DailyLogs\DailyLogsIndex;
 use App\Livewire\Dashboard\ExecutiveDashboard;
 use App\Livewire\DeliveryActs\DeliveryActsIndex;
@@ -54,6 +55,7 @@ Route::middleware(['auth', 'active', 'role:admin|colaborador'])->group(function 
     Route::get('/meeting-minutes/{minute}/generate', [DocumentPdfController::class, 'meetingMinute'])->name('meeting-minute.generate');
     Route::get('/delivery-acts/{deliveryAct}/generate', [DocumentPdfController::class, 'deliveryAct'])->name('delivery-act.generate');
     Route::get('/requirements-specs/{softwareRequirementSpec}/generate', [DocumentPdfController::class, 'requirementSpec'])->name('requirement-spec.generate');
+    Route::get('/daily-logs/report/export', DailyLogsExportController::class)->name('daily-logs.export');
     Route::get('/daily-logs/report/generate', [DocumentPdfController::class, 'dailyLogsReport'])->name('daily-logs-report.generate');
     Route::get('/project-report/{project}/generate', [DocumentPdfController::class, 'projectReport'])->name('project-report.generate');
     Route::get('/improvements/report/generate', [DocumentPdfController::class, 'improvementsReport'])->name('improvements-report.generate');

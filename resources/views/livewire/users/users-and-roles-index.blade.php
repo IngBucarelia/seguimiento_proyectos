@@ -784,7 +784,7 @@
                         type="file"
                         wire:model="signature"
                         accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-                        class="block w-full text-sm text-[var(--color-glass-text-muted)] file:mr-4 file:rounded-lg file:border-0 file:bg-[var(--color-glass-primary)] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[var(--color-glass-primary-hover)]"
+                        class="block w-full cursor-pointer text-sm text-[var(--color-glass-text-muted)] file:mr-4 file:cursor-pointer file:rounded-lg file:border-0 file:bg-[var(--color-glass-primary)] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white file:transition-colors file:duration-200 hover:file:bg-[#1d4ed8]"
                         @error('signature') aria-invalid="true" @enderror
                     >
 

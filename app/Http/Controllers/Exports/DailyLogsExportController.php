@@ -6,17 +6,18 @@ namespace App\Http\Controllers\Exports;
 
 use App\Http\Controllers\Controller;
 use App\Models\DailyLog;
+use App\Models\User;
 use App\Support\CsvExporter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class DailyLogsExportController extends Controller
 {
     /**
-     * Export the authenticated user's daily logs for the requested date range.
+     * Export the selected user's daily logs for the requested date range.
      */
     public function __invoke(Request $request): StreamedResponse
     {
@@ -25,6 +26,7 @@ class DailyLogsExportController extends Controller
         $validated = $request->validate([
             'start' => ['nullable', 'date_format:Y-m-d'],
             'end' => ['nullable', 'date_format:Y-m-d'],
+            'user_id' => ['nullable', 'integer', Rule::exists('users', 'id')],
         ]);
 
         $start = isset($validated['start'])
@@ -40,9 +42,22 @@ class DailyLogsExportController extends Controller
 
         $startDate = $start->toDateString();
         $endDate = $end->toDateString();
+        $authenticatedUser = $request->user();
+
+        if (! $authenticatedUser instanceof User) {
+            abort(403);
+        }
+
+        $user = $authenticatedUser;
+
+        if (isset($validated['user_id'])) {
+            abort_unless($authenticatedUser->hasRole('admin'), 403);
+
+            $user = User::query()->findOrFail((int) $validated['user_id']);
+        }
 
         $logs = DailyLog::query()
-            ->where('user_id', Auth::id())
+            ->where('user_id', $user->getKey())
             ->forDateRange($startDate, $endDate)
             ->with(['items.project:id,code,name', 'items.task:id,code,title'])
             ->orderBy('date')
@@ -153,6 +168,7 @@ class DailyLogsExportController extends Controller
 
         $summaryRows = [
             ['Totales del periodo', "{$start->format('d/m/Y')} - {$end->format('d/m/Y')}"],
+            ['Usuario', $user->name],
             ['Días registrados', $logs->count()],
             ['Días laborados', $workedDays],
             ['Días no laborados', $nonWorkingDays],

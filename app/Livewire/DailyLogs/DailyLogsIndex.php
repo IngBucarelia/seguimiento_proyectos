@@ -8,6 +8,7 @@ use App\Models\DailyLog;
 use App\Models\DailyLogItem;
 use App\Models\Project;
 use App\Models\Task;
+use App\Models\User;
 use App\Support\RecordVisibility;
 use Closure;
 use Illuminate\Contracts\View\View;
@@ -26,6 +27,8 @@ class DailyLogsIndex extends Component
     public string $startDate = '';
 
     public string $endDate = '';
+
+    public string $selectedUserId = '';
 
     public bool $showFormModal = false;
 
@@ -56,7 +59,35 @@ class DailyLogsIndex extends Component
 
     public function mount(): void
     {
+        Gate::authorize('viewAny', DailyLog::class);
+
+        $this->selectedUserId = (string) $this->authenticatedUser()->getKey();
         $this->setCurrentWeek();
+    }
+
+    public function updatedSelectedUserId(): void
+    {
+        $authenticatedUser = $this->authenticatedUser();
+        $this->showDetailModal = false;
+        $this->viewingLogId = null;
+
+        if (! $authenticatedUser->hasRole('admin')) {
+            $this->selectedUserId = (string) $authenticatedUser->getKey();
+
+            return;
+        }
+
+        if (
+            ! ctype_digit($this->selectedUserId)
+            || ! User::query()->whereKey((int) $this->selectedUserId)->exists()
+        ) {
+            $this->selectedUserId = (string) $authenticatedUser->getKey();
+            $this->addError('selectedUserId', 'El usuario seleccionado no es válido.');
+
+            return;
+        }
+
+        $this->resetValidation('selectedUserId');
     }
 
     public function setCurrentWeek(): void
@@ -536,7 +567,10 @@ class DailyLogsIndex extends Component
                 'required',
                 'date_format:Y-m-d',
                 Rule::unique('daily_logs', 'date')
-                    ->where(fn ($query) => $query->where('user_id', Auth::id()))
+                    ->where(fn ($query) => $query->where(
+                        'user_id',
+                        $editingLog?->user_id ?? Auth::id(),
+                    ))
                     ->ignore($this->editingLogId),
             ],
             'isNonWorkingDay' => ['boolean'],
@@ -682,9 +716,12 @@ class DailyLogsIndex extends Component
 
         $startDate = $start->toDateString();
         $endDate = $end->toDateString();
+        $authenticatedUser = $this->authenticatedUser();
+        $selectedUser = $this->resolveSelectedUser($authenticatedUser);
+        $canFilterByUser = $authenticatedUser->hasRole('admin');
 
         $logs = DailyLog::query()
-            ->where('user_id', Auth::id())
+            ->where('user_id', $selectedUser->getKey())
             ->forDateRange($startDate, $endDate)
             ->with(['items.project', 'items.task', 'user'])
             ->orderBy('date')
@@ -712,6 +749,12 @@ class DailyLogsIndex extends Component
             ->orderBy('code')
             ->get(['id', 'project_id', 'code', 'title']);
 
+        $dailyLogUsers = $canFilterByUser
+            ? User::query()
+                ->orderBy('name')
+                ->get(['id', 'name', 'job_title', 'is_active'])
+            : collect();
+
         return view('livewire.daily-logs.daily-logs-index', [
             'logs' => $logs,
             'weeklyStats' => [
@@ -725,6 +768,10 @@ class DailyLogsIndex extends Component
             'viewingLog' => $viewingLog,
             'projects' => $projects,
             'tasks' => $tasks,
+            'dailyLogUsers' => $dailyLogUsers,
+            'selectedUser' => $selectedUser,
+            'canFilterByUser' => $canFilterByUser,
+            'isViewingOwnLogs' => (int) $selectedUser->getKey() === (int) $authenticatedUser->getKey(),
             'rangeStartLabel' => $start->format('d/m/Y'),
             'rangeEndLabel' => $end->format('d/m/Y'),
         ])->extends('layouts.app')->title('| Seguimiento Diario');
@@ -849,5 +896,25 @@ class DailyLogsIndex extends Component
         $value = trim((string) ($value ?? ''));
 
         return $value === '' ? null : $value;
+    }
+
+    private function authenticatedUser(): User
+    {
+        $user = Auth::user();
+
+        if (! $user instanceof User) {
+            abort(403);
+        }
+
+        return $user;
+    }
+
+    private function resolveSelectedUser(User $authenticatedUser): User
+    {
+        if (! $authenticatedUser->hasRole('admin') || ! ctype_digit($this->selectedUserId)) {
+            return $authenticatedUser;
+        }
+
+        return User::query()->find((int) $this->selectedUserId) ?? $authenticatedUser;
     }
 }
