@@ -15,6 +15,11 @@
 /node_modules
 /public/hot
 /public/storage
+
+# Vite production assets are committed to this repository.
+!/public/build/
+!/public/build/**
+
 /storage/*.key
 /storage/pail
 /vendor
