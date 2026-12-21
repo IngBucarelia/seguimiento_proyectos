@@ -164,6 +164,7 @@ class SystemSettingsIndex extends Component
         $this->clearAiApiKey = false;
         $this->aiApiKeyConfigured = $settings->values()['aiApiKeyConfigured'];
         $this->resetValidation();
+        $this->dispatch('ai-default-model-updated');
         $this->dispatch('toast', type: 'success', message: 'Configuración del sistema actualizada correctamente.');
     }
 

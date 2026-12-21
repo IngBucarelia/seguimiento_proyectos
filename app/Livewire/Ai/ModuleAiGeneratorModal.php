@@ -32,6 +32,8 @@ class ModuleAiGeneratorModal extends Component
 
     private const SESSION_MODEL = 'ai.module_generator.model';
 
+    private const SESSION_DEFAULT_MODEL = 'ai.module_generator.default_model';
+
     public string $module = '';
 
     public string $moduleLabel = '';
@@ -117,10 +119,7 @@ class ModuleAiGeneratorModal extends Component
         $this->requiresProject = (bool) $meta['requires_project'];
         $this->allowsProject = (bool) $meta['allows_project'];
 
-        $storedModel = session(self::SESSION_MODEL);
-        $this->model = is_string($storedModel) && trim($storedModel) !== ''
-            ? trim($storedModel)
-            : $this->aiClient->defaultModel();
+        $this->restoreModelSelection();
     }
 
     #[On('open-ai-generator')]
@@ -147,6 +146,18 @@ class ModuleAiGeneratorModal extends Component
         if ($this->models === [] && $this->modelsError === null) {
             $this->loadModels();
         }
+    }
+
+    #[On('ai-default-model-updated')]
+    public function useConfiguredDefaultModel(): void
+    {
+        $this->model = $this->aiClient->defaultModel();
+
+        if ($this->models !== [] && ! in_array($this->model, $this->models, true)) {
+            $this->models[] = $this->model;
+        }
+
+        $this->rememberModelSelection();
     }
 
     public function updatedProjectId(mixed $value): void
@@ -309,7 +320,7 @@ class ModuleAiGeneratorModal extends Component
             return;
         }
 
-        session([self::SESSION_MODEL => $this->model]);
+        $this->rememberModelSelection();
 
         $contextText = '';
 
@@ -832,7 +843,7 @@ class ModuleAiGeneratorModal extends Component
             $this->models = [];
             $this->model = $this->aiClient->defaultModel();
             $this->modelsError = $exception->getMessage();
-            session([self::SESSION_MODEL => $this->model]);
+            $this->rememberModelSelection();
 
             return;
         } catch (Throwable $exception) {
@@ -840,7 +851,7 @@ class ModuleAiGeneratorModal extends Component
             $this->models = [];
             $this->model = $this->aiClient->defaultModel();
             $this->modelsError = 'No se pudo consultar el listado de modelos de IA. Inténtalo nuevamente.';
-            session([self::SESSION_MODEL => $this->model]);
+            $this->rememberModelSelection();
 
             return;
         }
@@ -856,7 +867,39 @@ class ModuleAiGeneratorModal extends Component
         }
 
         $this->model = $preferred;
-        session([self::SESSION_MODEL => $this->model]);
+        $this->rememberModelSelection();
+    }
+
+    private function restoreModelSelection(): void
+    {
+        $configuredModel = $this->aiClient->defaultModel();
+        $storedConfiguredModel = session(self::SESSION_DEFAULT_MODEL);
+        $storedModel = session(self::SESSION_MODEL);
+
+        $this->model = is_string($storedConfiguredModel)
+            && $storedConfiguredModel === $configuredModel
+            && is_string($storedModel)
+            && trim($storedModel) !== ''
+                ? trim($storedModel)
+                : $configuredModel;
+
+        $this->rememberModelSelection();
+    }
+
+    private function rememberModelSelection(): void
+    {
+        $configuredModel = $this->aiClient->defaultModel();
+        $selectedModel = trim($this->model);
+
+        if ($selectedModel === '') {
+            $selectedModel = $configuredModel;
+            $this->model = $configuredModel;
+        }
+
+        session([
+            self::SESSION_MODEL => $selectedModel,
+            self::SESSION_DEFAULT_MODEL => $configuredModel,
+        ]);
     }
 
     private function generateTaskProposals(): void
@@ -940,7 +983,7 @@ class ModuleAiGeneratorModal extends Component
             return;
         }
 
-        session([self::SESSION_MODEL => $this->model]);
+        $this->rememberModelSelection();
 
         $contextText = '';
 
@@ -1033,7 +1076,7 @@ class ModuleAiGeneratorModal extends Component
         }
 
         $projectId = filled($this->projectId) ? (int) $this->projectId : null;
-        session([self::SESSION_MODEL => $this->model]);
+        $this->rememberModelSelection();
 
         $contextText = '';
 

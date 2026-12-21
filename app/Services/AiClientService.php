@@ -70,7 +70,7 @@ class AiClientService
             $cached = Cache::get($cacheKey);
 
             if (is_array($cached) && $cached !== []) {
-                return array_values(array_map('strval', $cached));
+                return $this->normalizeModels(array_map('strval', $cached));
             }
         }
 
@@ -115,6 +115,21 @@ class AiClientService
             }
         }
 
+        $models = $this->normalizeModels($models);
+
+        Cache::put($cacheKey, $models, now()->addMinutes($ttl));
+
+        return $models;
+    }
+
+    /**
+     * @param  array<int, string>  $models
+     * @return array<int, string>
+     */
+    private function normalizeModels(array $models): array
+    {
+        $models[] = self::DEFAULT_MODEL;
+        $models[] = $this->defaultModel();
         $models = array_values(array_unique($models));
         usort($models, static function (string $left, string $right): int {
             if ($left === $right) {
@@ -131,8 +146,6 @@ class AiClientService
 
             return strnatcasecmp($left, $right);
         });
-
-        Cache::put($cacheKey, $models, now()->addMinutes($ttl));
 
         return $models;
     }

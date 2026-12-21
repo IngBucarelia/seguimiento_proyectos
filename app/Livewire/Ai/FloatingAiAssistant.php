@@ -30,6 +30,8 @@ class FloatingAiAssistant extends Component
 
     private const SESSION_MODEL = 'ai.floating.model';
 
+    private const SESSION_DEFAULT_MODEL = 'ai.floating.default_model';
+
     private const MAX_HISTORY = 30;
 
     public bool $isOpen = false;
@@ -109,6 +111,18 @@ class FloatingAiAssistant extends Component
         if ($this->models === [] && $this->modelsError === null) {
             $this->loadModels();
         }
+    }
+
+    #[On('ai-default-model-updated')]
+    public function useConfiguredDefaultModel(): void
+    {
+        $this->model = $this->aiClient->defaultModel();
+
+        if ($this->models !== [] && ! in_array($this->model, $this->models, true)) {
+            $this->models[] = $this->model;
+        }
+
+        $this->rememberModelSelection();
     }
 
     public function close(): void
@@ -211,7 +225,7 @@ class FloatingAiAssistant extends Component
             return;
         }
 
-        session([self::SESSION_MODEL => $this->model]);
+        $this->rememberModelSelection();
 
         $project = null;
         $projectIdInt = null;
@@ -566,10 +580,7 @@ class FloatingAiAssistant extends Component
             $this->preview = $storedPreview;
         }
 
-        $storedModel = session(self::SESSION_MODEL);
-        $this->model = is_string($storedModel) && trim($storedModel) !== ''
-            ? trim($storedModel)
-            : $this->aiClient->defaultModel();
+        $this->restoreModelSelection();
     }
 
     private function loadModels(bool $forceRefresh = false): void
@@ -582,7 +593,7 @@ class FloatingAiAssistant extends Component
             $this->models = [];
             $this->model = $this->aiClient->defaultModel();
             $this->modelsError = $exception->getMessage();
-            session([self::SESSION_MODEL => $this->model]);
+            $this->rememberModelSelection();
 
             return;
         } catch (Throwable $exception) {
@@ -590,7 +601,7 @@ class FloatingAiAssistant extends Component
             $this->models = [];
             $this->model = $this->aiClient->defaultModel();
             $this->modelsError = 'No se pudo consultar el listado de modelos de IA. Inténtalo nuevamente.';
-            session([self::SESSION_MODEL => $this->model]);
+            $this->rememberModelSelection();
 
             return;
         }
@@ -606,7 +617,39 @@ class FloatingAiAssistant extends Component
         }
 
         $this->model = $preferred;
-        session([self::SESSION_MODEL => $this->model]);
+        $this->rememberModelSelection();
+    }
+
+    private function restoreModelSelection(): void
+    {
+        $configuredModel = $this->aiClient->defaultModel();
+        $storedConfiguredModel = session(self::SESSION_DEFAULT_MODEL);
+        $storedModel = session(self::SESSION_MODEL);
+
+        $this->model = is_string($storedConfiguredModel)
+            && $storedConfiguredModel === $configuredModel
+            && is_string($storedModel)
+            && trim($storedModel) !== ''
+                ? trim($storedModel)
+                : $configuredModel;
+
+        $this->rememberModelSelection();
+    }
+
+    private function rememberModelSelection(): void
+    {
+        $configuredModel = $this->aiClient->defaultModel();
+        $selectedModel = trim($this->model);
+
+        if ($selectedModel === '') {
+            $selectedModel = $configuredModel;
+            $this->model = $configuredModel;
+        }
+
+        session([
+            self::SESSION_MODEL => $selectedModel,
+            self::SESSION_DEFAULT_MODEL => $configuredModel,
+        ]);
     }
 
     /**
