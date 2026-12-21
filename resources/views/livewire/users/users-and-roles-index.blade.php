@@ -580,7 +580,7 @@
                             <p class="mt-1 break-all text-sm font-semibold text-[var(--color-glass-text)]">{{ $viewingUser->email }}</p>
                         </div>
                         <div class="rounded-xl border border-[var(--color-glass-border)] bg-white/35 p-3.5">
-                            <p class="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-glass-text-muted)]">Cargo / Área</p>
+                            <p class="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-glass-text-muted)]">Cargo</p>
                             <p class="mt-1 text-sm font-semibold text-[var(--color-glass-text)]">{{ filled($viewingUser->job_title) ? $viewingUser->job_title : 'Sin cargo registrado' }}</p>
                         </div>
                         <div class="rounded-xl border border-[var(--color-glass-border)] bg-white/35 p-3.5">
@@ -597,6 +597,22 @@
                             <p class="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-glass-text-muted)]">Fecha de creación</p>
                             <p class="mt-1 text-sm font-semibold text-[var(--color-glass-text)]">{{ $viewingUser->created_at?->format('d/m/Y H:i') ?? '—' }}</p>
                         </div>
+                    </div>
+
+                    <div class="rounded-2xl border border-[var(--color-glass-border)] bg-white/35 p-4">
+                        <div class="mb-3">
+                            <p class="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-glass-text-muted)]">Firma registrada</p>
+                            <p class="mt-1 text-xs text-[var(--color-glass-text-muted)]">Se utiliza en las actas de reunión elaboradas por este usuario.</p>
+                        </div>
+                        @if($viewingSignatureUrl)
+                            <div class="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-[var(--color-glass-border)] bg-white/60 p-3">
+                                <img src="{{ $viewingSignatureUrl }}" alt="Firma de {{ $viewingUser->name }}" class="max-h-20 max-w-full object-contain">
+                            </div>
+                        @else
+                            <p class="rounded-xl border border-dashed border-[var(--color-glass-border)] bg-white/40 px-4 py-5 text-center text-xs text-[var(--color-glass-text-muted)]">
+                                El usuario no tiene una firma cargada.
+                            </p>
+                        @endif
                     </div>
 
                     @if(! $viewingUser->is_active)
@@ -705,13 +721,13 @@
 
                 <div class="grid gap-4 md:grid-cols-2">
                     <div>
-                        <label for="user-job-title" class="{{ $labelClass }}">Cargo / Área</label>
+                        <label for="user-job-title" class="{{ $labelClass }}">Cargo</label>
                         <input
                             id="user-job-title"
                             type="text"
                             wire:model="jobTitle"
                             maxlength="120"
-                            placeholder="Ej. Ing. Desarrollador"
+                            placeholder="Ej. Ingeniero de Desarrollo"
                             autocomplete="off"
                             class="{{ $inputClass }} {{ $errors->has('jobTitle') ? $inputError : $inputNormal }}"
                             @error('jobTitle') aria-invalid="true" @enderror
@@ -741,6 +757,76 @@
                             <p class="mt-1.5 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
                         @enderror
                     </div>
+                </div>
+
+                <div class="rounded-2xl border border-[var(--color-glass-border)]/70 bg-white/30 p-4">
+                    <div class="mb-3">
+                        <h4 class="text-sm font-semibold text-[var(--color-glass-text)]">Firma para actas de reunión</h4>
+                        <p class="mt-0.5 text-xs text-[var(--color-glass-text-muted)]">
+                            Carga la firma que aparecerá en las actas elaboradas por este usuario.
+                        </p>
+                    </div>
+
+                    @if($signaturePreviewUrl && ! $removeSignature)
+                        <div class="mb-3 flex min-h-28 items-center justify-center rounded-xl border border-dashed border-[var(--color-glass-border)] bg-white/60 p-3">
+                            <img
+                                src="{{ $signaturePreviewUrl }}"
+                                alt="Vista previa de la firma"
+                                class="max-h-20 max-w-full object-contain"
+                            >
+                        </div>
+                    @endif
+
+                    <label for="user-signature" class="{{ $labelClass }}">Imagen de la firma</label>
+                    <input
+                        id="user-signature"
+                        wire:key="user-signature-{{ $signatureInputKey }}"
+                        type="file"
+                        wire:model="signature"
+                        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                        class="block w-full text-sm text-[var(--color-glass-text-muted)] file:mr-4 file:rounded-lg file:border-0 file:bg-[var(--color-glass-primary)] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[var(--color-glass-primary-hover)]"
+                        @error('signature') aria-invalid="true" @enderror
+                    >
+
+                    <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <p class="text-[11px] text-[var(--color-glass-text-muted)]">
+                            PNG, JPG, JPEG o WEBP · Máximo 2 MB · Hasta 2000 × 1000 px.
+                        </p>
+                        <span wire:loading wire:target="signature" class="text-[11px] font-medium text-[var(--color-glass-primary)]">
+                            Cargando imagen...
+                        </span>
+                    </div>
+
+                    @if($signature)
+                        <div class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-glass-border)] bg-white/45 px-3 py-2">
+                            <span class="min-w-0 truncate text-xs font-medium text-[var(--color-glass-text)]">
+                                {{ $signature->getClientOriginalName() }}
+                            </span>
+                            <button
+                                type="button"
+                                wire:click="clearSignatureUpload"
+                                class="text-xs font-semibold text-[var(--color-glass-danger)] hover:underline"
+                            >
+                                Quitar selección
+                            </button>
+                        </div>
+                    @elseif($existingSignaturePath)
+                        <label class="mt-3 flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--color-glass-text)]">
+                            <input
+                                type="checkbox"
+                                wire:model.live="removeSignature"
+                                class="h-4 w-4 rounded border-[var(--color-glass-border)] text-[var(--color-glass-danger)] focus:ring-[var(--color-glass-danger)]"
+                            >
+                            Quitar la firma actual al guardar
+                        </label>
+                    @endif
+
+                    @error('signature')
+                        <p class="mt-2 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
+                    @error('removeSignature')
+                        <p class="mt-2 text-xs font-medium text-[var(--color-glass-danger)]" role="alert">{{ $message }}</p>
+                    @enderror
                 </div>
 
                 <div class="rounded-2xl border border-[var(--color-glass-border)]/70 bg-white/30 p-4">

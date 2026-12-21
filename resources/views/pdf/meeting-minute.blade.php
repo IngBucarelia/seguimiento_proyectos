@@ -160,20 +160,21 @@
         @endif
     </div>
 
-    <table class="signature-table">
+    <table class="signature-table signature-table-single">
         <tr>
             <td>
-                <div class="signature-line">
-                    <div class="signature-role">Elaboró</div>
-                    <div class="signature-name">{{ $creator?->name ?? '—' }}</div>
-                    <div class="signature-meta">Creado por</div>
-                </div>
-            </td>
-            <td class="signature-cell-right">
-                <div class="signature-line">
-                    <div class="signature-role">Revisó / Aprobó</div>
-                    <div class="signature-name">Nombre y firma</div>
-                    <div class="signature-meta">Fecha: __________________</div>
+                @if(filled($creatorSignatureDataUri))
+                    <img
+                        src="{{ $creatorSignatureDataUri }}"
+                        alt="Firma de {{ $creator?->name ?? 'quien elaboró el acta' }}"
+                        class="signature-image"
+                    >
+                @endif
+                <div class="signature-line {{ filled($creatorSignatureDataUri) ? '' : 'signature-line-without-image' }}">
+                    <div class="signature-name">{{ mb_strtoupper((string) ($creator?->name ?? '—')) }}</div>
+                    @if(filled($creator?->job_title))
+                        <div class="signature-meta">{{ $creator->job_title }}</div>
+                    @endif
                 </div>
             </td>
         </tr>

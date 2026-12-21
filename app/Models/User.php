@@ -30,6 +30,7 @@ class User extends Authenticatable
         'password',
         'is_active',
         'job_title',
+        'signature_path',
         'deactivated_at',
         'deactivated_by',
     ];
@@ -42,6 +43,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'signature_path',
     ];
 
     /**

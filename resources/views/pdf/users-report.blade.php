@@ -53,7 +53,7 @@
                     <tr>
                         <th style="width: 19%">Usuario</th>
                         <th style="width: 20%">Correo electrónico</th>
-                        <th style="width: 17%">Cargo / Área</th>
+                        <th style="width: 17%">Cargo</th>
                         <th style="width: 11%">Rol(es)</th>
                         <th style="width: 11%">Estado</th>
                         <th style="width: 10%">Creación</th>

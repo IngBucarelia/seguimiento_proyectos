@@ -364,6 +364,32 @@
             color: #64748b;
             margin-top: 1pt;
         }
+
+        .signature-table.signature-table-single {
+            width: 320pt;
+            margin: 24pt auto 0;
+        }
+
+        .signature-table.signature-table-single td {
+            width: 100%;
+            padding: 0;
+            text-align: center;
+        }
+
+        .signature-table-single .signature-image {
+            display: block;
+            max-width: 210pt;
+            max-height: 56pt;
+            margin: 0 auto 2pt;
+        }
+
+        .signature-table-single .signature-line {
+            margin-top: 0;
+        }
+
+        .signature-table-single .signature-line-without-image {
+            margin-top: 52pt;
+        }
     </style>
 </head>
 <body>

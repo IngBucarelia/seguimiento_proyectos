@@ -13,6 +13,7 @@ use App\Models\Project;
 use App\Models\SoftwareRequirementSpec;
 use App\Models\User;
 use App\Services\CorporatePdfService;
+use App\Services\UserSignatureService;
 use App\Support\RecordVisibility;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -23,7 +24,10 @@ use Throwable;
 
 class DocumentPdfController extends Controller
 {
-    public function __construct(protected CorporatePdfService $pdfService) {}
+    public function __construct(
+        protected CorporatePdfService $pdfService,
+        protected UserSignatureService $signatureService,
+    ) {}
 
     /**
      * Genera el PDF del Acta de Reunión.
@@ -32,11 +36,16 @@ class DocumentPdfController extends Controller
     {
         Gate::authorize('view', $minute);
 
-        $minute->load(['project:id,code,name', 'creator:id,name']);
+        $minute->load(['project:id,code,name', 'creator:id,name,job_title,signature_path']);
 
         return $this->respond(
             'pdf.meeting-minute',
-            ['minute' => $minute],
+            [
+                'minute' => $minute,
+                'creatorSignatureDataUri' => $this->signatureService->dataUri(
+                    $minute->creator?->signature_path,
+                ),
+            ],
             ['filename' => 'acta-reunion-'.$minute->code.'.pdf'],
             $request,
         );

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Livewire\Users;
 
 use App\Models\User;
+use App\Services\UserSignatureService;
 use App\Support\PermissionCatalog;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -12,16 +13,20 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\File;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Livewire\WithFileUploads;
 use Livewire\WithPagination;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use Throwable;
 
 class UsersAndRolesIndex extends Component
 {
-    use WithPagination;
+    use WithFileUploads, WithPagination;
 
     #[Url(history: true, except: '')]
     public string $search = '';
@@ -53,6 +58,14 @@ class UsersAndRolesIndex extends Component
 
     public string $jobTitle = '';
 
+    public ?TemporaryUploadedFile $signature = null;
+
+    public ?string $existingSignaturePath = null;
+
+    public bool $removeSignature = false;
+
+    public int $signatureInputKey = 0;
+
     public string $role = '';
 
     public string $password = '';
@@ -65,6 +78,13 @@ class UsersAndRolesIndex extends Component
      * @var array<int, string>
      */
     public array $selectedPermissions = [];
+
+    protected UserSignatureService $signatureService;
+
+    public function boot(UserSignatureService $signatureService): void
+    {
+        $this->signatureService = $signatureService;
+    }
 
     public function mount(): void
     {
@@ -126,6 +146,7 @@ class UsersAndRolesIndex extends Component
         $this->name = $user->name;
         $this->email = $user->email;
         $this->jobTitle = (string) ($user->job_title ?? '');
+        $this->existingSignaturePath = $user->signature_path;
         $this->role = (string) ($user->roles->first()?->name ?? $this->defaultRoleName());
         $this->showDetailModal = false;
         $this->viewingUserId = null;
@@ -143,6 +164,19 @@ class UsersAndRolesIndex extends Component
         $this->showUserModal = false;
         $this->editingUserId = null;
         $this->showDetailModal = true;
+    }
+
+    public function updatedSignature(): void
+    {
+        $this->removeSignature = false;
+        $this->resetValidation('signature');
+    }
+
+    public function clearSignatureUpload(): void
+    {
+        $this->signature = null;
+        $this->signatureInputKey++;
+        $this->resetValidation('signature');
     }
 
     public function saveUser(): void
@@ -171,6 +205,14 @@ class UsersAndRolesIndex extends Component
                 Rule::unique('users', 'email')->ignore($editingUser?->id),
             ],
             'jobTitle' => ['nullable', 'string', 'max:120'],
+            'signature' => [
+                'nullable',
+                File::image()
+                    ->extensions(['png', 'jpg', 'jpeg', 'webp'])
+                    ->max(2 * 1024)
+                    ->dimensions(Rule::dimensions()->maxWidth(2000)->maxHeight(1000)),
+            ],
+            'removeSignature' => ['boolean'],
             'role' => [
                 'required',
                 'string',
@@ -188,7 +230,12 @@ class UsersAndRolesIndex extends Component
             'email.required' => 'El correo electrónico es obligatorio.',
             'email.email' => 'Ingresa un correo electrónico válido.',
             'email.unique' => 'Ya existe un usuario registrado con este correo electrónico.',
-            'jobTitle.max' => 'El cargo o área no puede superar los 120 caracteres.',
+            'jobTitle.max' => 'El cargo no puede superar los 120 caracteres.',
+            'signature.image' => 'La firma debe ser una imagen válida.',
+            'signature.extensions' => 'La firma debe estar en formato PNG, JPG, JPEG o WEBP.',
+            'signature.max' => 'La firma no puede superar los 2 MB.',
+            'signature.dimensions' => 'La firma no puede superar 2000 × 1000 píxeles.',
+            'removeSignature.boolean' => 'La opción para quitar la firma no es válida.',
             'role.required' => 'Selecciona un rol para el usuario.',
             'role.exists' => 'El rol seleccionado no es válido.',
             'password.required' => 'La contraseña es obligatoria al crear un usuario.',
@@ -217,21 +264,55 @@ class UsersAndRolesIndex extends Component
             $data['password'] = $this->password;
         }
 
-        if ($editingUser !== null) {
-            $editingUser->update($data);
+        $previousSignaturePath = $editingUser?->signature_path;
+        $newSignaturePath = $this->signature !== null
+            ? $this->signatureService->store($this->signature)
+            : null;
+        $shouldRemoveSignature = $newSignaturePath === null && $this->removeSignature;
 
-            if (! $editingUser->hasRole($this->role)) {
-                $editingUser->syncRoles([$this->role]);
+        if ($newSignaturePath !== null) {
+            $data['signature_path'] = $newSignaturePath;
+        } elseif ($shouldRemoveSignature) {
+            $data['signature_path'] = null;
+        }
+
+        try {
+            $savedUser = DB::transaction(function () use ($editingUser, $data): User {
+                if ($editingUser !== null) {
+                    $editingUser->update($data);
+
+                    if (! $editingUser->hasRole($this->role)) {
+                        $editingUser->syncRoles([$this->role]);
+                    }
+
+                    return $editingUser;
+                }
+
+                $data['is_active'] = true;
+                $user = User::query()->create($data);
+                $user->assignRole($this->role);
+
+                return $user;
+            });
+        } catch (Throwable $exception) {
+            if ($newSignaturePath !== null) {
+                $this->signatureService->delete($newSignaturePath);
             }
 
-            $message = "Usuario «{$editingUser->name}» actualizado correctamente.";
-        } else {
-            $data['is_active'] = true;
-            $user = User::query()->create($data);
-            $user->assignRole($this->role);
-
-            $message = "Usuario «{$user->name}» creado correctamente.";
+            throw $exception;
         }
+
+        if (
+            ($newSignaturePath !== null || $shouldRemoveSignature)
+            && $previousSignaturePath !== null
+            && $previousSignaturePath !== $newSignaturePath
+        ) {
+            $this->signatureService->delete($previousSignaturePath);
+        }
+
+        $message = $editingUser !== null
+            ? "Usuario «{$savedUser->name}» actualizado correctamente."
+            : "Usuario «{$savedUser->name}» creado correctamente.";
 
         $this->showUserModal = false;
         $this->resetUserForm();
@@ -469,6 +550,25 @@ class UsersAndRolesIndex extends Component
                 ->find($this->viewingUserId)
             : null;
 
+        $signaturePreviewUrl = null;
+
+        if ($this->showUserModal) {
+            if ($this->signature !== null) {
+                if (
+                    in_array($this->signature->getMimeType(), ['image/png', 'image/jpeg', 'image/webp'], true)
+                    && $this->signature->isPreviewable()
+                ) {
+                    $signaturePreviewUrl = $this->signature->temporaryUrl();
+                }
+            } elseif (! $this->removeSignature) {
+                $signaturePreviewUrl = $this->signatureService->temporaryUrl($this->existingSignaturePath);
+            }
+        }
+
+        $viewingSignatureUrl = $this->showDetailModal && $viewingUser !== null
+            ? $this->signatureService->temporaryUrl($viewingUser->signature_path)
+            : null;
+
         $hasActiveFilters = $searchTerm !== ''
             || $roleFilter !== 'all'
             || $statusFilter !== 'all';
@@ -481,6 +581,8 @@ class UsersAndRolesIndex extends Component
             'permissionGroups' => $this->permissionGroups(),
             'permissionLabels' => PermissionCatalog::labels(),
             'viewingUser' => $viewingUser,
+            'signaturePreviewUrl' => $signaturePreviewUrl,
+            'viewingSignatureUrl' => $viewingSignatureUrl,
             'hasActiveFilters' => $hasActiveFilters,
         ])->extends('layouts.app')->title('| Usuarios y Roles');
     }
@@ -501,6 +603,10 @@ class UsersAndRolesIndex extends Component
         $this->name = '';
         $this->email = '';
         $this->jobTitle = '';
+        $this->signature = null;
+        $this->existingSignaturePath = null;
+        $this->removeSignature = false;
+        $this->signatureInputKey++;
         $this->role = '';
         $this->password = '';
         $this->password_confirmation = '';
