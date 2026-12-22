@@ -22,11 +22,11 @@ class ExecutiveDashboard extends Component
 {
     public function render(): View
     {
-        $today = Carbon::today();
-        $weekStart = $today->copy()->startOfWeek(Carbon::MONDAY);
-        $weekEnd = $today->copy()->endOfWeek(Carbon::SUNDAY);
-        $monthStart = $today->copy()->startOfMonth();
-        $monthEnd = $today->copy()->endOfMonth();
+        $today = Carbon::today()->locale('es');
+        $weekStart = $today->copy()->startOfWeek(Carbon::MONDAY)->locale('es');
+        $weekEnd = $today->copy()->endOfWeek(Carbon::SUNDAY)->locale('es');
+        $monthStart = $today->copy()->startOfMonth()->locale('es');
+        $monthEnd = $today->copy()->endOfMonth()->locale('es');
 
         $projectsBreakdown = RecordVisibility::apply(Project::query())
             ->withCount([
@@ -129,25 +129,55 @@ class ExecutiveDashboard extends Component
         ];
 
         $weekChart = [];
+        $weekDaysWithHours = 0;
 
         for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
-            $day = $weekStart->copy()->addDays($dayOffset);
+            $day = $weekStart->copy()->addDays($dayOffset)->locale('es');
             $minutes = (int) ($weekMinutesByDate[$day->toDateString()] ?? 0);
+            $hasHours = $minutes > 0;
+
+            if ($hasHours) {
+                $weekDaysWithHours++;
+            }
+
             $weekChart[] = [
                 'label' => $weekdayLabels[$day->dayOfWeek] ?? '',
+                'label_full' => ucfirst($day->translatedFormat('l j \d\e F')),
                 'date_label' => $day->format('d/m'),
                 'date' => $day->toDateString(),
                 'minutes' => $minutes,
                 'hours' => round($minutes / 60, 2),
+                'has_hours' => $hasHours,
                 'is_today' => $day->isSameDay($today),
+                'is_weekend' => $day->isWeekend(),
             ];
         }
 
         $maxDayMinutes = max(60, max(array_column($weekChart, 'minutes')));
         $scaleMaxHours = max(1, (int) ceil($maxDayMinutes / 60));
 
+        if ($scaleMaxHours > 8) {
+            $scaleMaxHours = (int) (ceil($scaleMaxHours / 2) * 2);
+        }
+
+        $tickStep = match (true) {
+            $scaleMaxHours <= 4 => 1,
+            $scaleMaxHours <= 10 => 2,
+            default => 4,
+        };
+
+        $scaleTicks = [];
+        for ($hour = $scaleMaxHours; $hour >= 0; $hour -= $tickStep) {
+            $scaleTicks[] = $hour;
+        }
+        if (end($scaleTicks) !== 0) {
+            $scaleTicks[] = 0;
+        }
+
         foreach ($weekChart as &$dayData) {
-            $dayData['height'] = round(($dayData['minutes'] / ($scaleMaxHours * 60)) * 140, 2);
+            $dayData['height_percent'] = $dayData['minutes'] > 0
+                ? max(4, round(($dayData['minutes'] / ($scaleMaxHours * 60)) * 100, 2))
+                : 0;
         }
         unset($dayData);
 
@@ -167,15 +197,24 @@ class ExecutiveDashboard extends Component
             ->sortByDesc('minutes')
             ->values();
 
+        $totalProjectMinutes = (int) $projectHours->sum('minutes');
+        $totalProjectHours = round($totalProjectMinutes / 60, 2);
         $maxProjectMinutes = max(1, (int) $projectHours->max('minutes'));
 
-        $projectHours = $projectHours->map(static function (array $project) use ($maxProjectMinutes): array {
+        $projectHours = $projectHours->map(static function (array $project) use ($maxProjectMinutes, $totalProjectMinutes): array {
             $project['percentage'] = $project['minutes'] > 0
                 ? max(4, round(($project['minutes'] / $maxProjectMinutes) * 100, 1))
                 : 0;
+            $project['share_percentage'] = $totalProjectMinutes > 0 && $project['minutes'] > 0
+                ? round(($project['minutes'] / $totalProjectMinutes) * 100, 1)
+                : 0.0;
 
             return $project;
         });
+
+        $projectHoursWithTime = $projectHours
+            ->filter(static fn (array $project): bool => $project['minutes'] > 0)
+            ->values();
 
         $meetingMinutesCount = RecordVisibility::apply(MeetingMinute::query())->count();
         $deliveryActsCount = RecordVisibility::apply(DeliveryAct::query())->count();
@@ -262,7 +301,9 @@ class ExecutiveDashboard extends Component
             'projectsBreakdown' => $projectsBreakdown,
             'weekChart' => $weekChart,
             'scaleMaxHours' => $scaleMaxHours,
-            'projectHours' => $projectHours,
+            'scaleTicks' => $scaleTicks,
+            'projectHours' => $projectHoursWithTime,
+            'totalProjectHours' => $totalProjectHours,
             'recentLogs' => $recentLogs,
             'recentActs' => $recentActs,
             'recentSuggestions' => $recentSuggestions,
@@ -275,6 +316,7 @@ class ExecutiveDashboard extends Component
                 'task_progress' => $taskProgress,
                 'week_minutes' => $weekMinutes,
                 'week_hours' => $weekHours,
+                'week_days_with_hours' => $weekDaysWithHours,
                 'month_minutes' => $monthMinutes,
                 'month_hours' => $monthHours,
                 'active_days_month' => $activeDaysMonth,

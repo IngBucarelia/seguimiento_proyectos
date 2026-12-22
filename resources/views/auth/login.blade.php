@@ -38,7 +38,7 @@
                     <label class="block text-sm font-medium text-[var(--color-glass-text)] mb-1.5">Correo electrónico</label>
                     <input type="email" name="email" required
                            class="w-full rounded-xl border border-[var(--color-glass-border)] bg-[var(--color-glass-surface)]/60 backdrop-blur-sm px-4 py-3 text-sm text-[var(--color-glass-text)] focus:outline-none focus:border-[var(--color-glass-primary)] focus:ring-1 focus:ring-[var(--color-glass-primary)] transition-colors placeholder-[var(--color-glass-text-muted)]"
-                           placeholder="admin@revision.local" value="{{ old('email') }}">
+                           placeholder="correo@ejemplo.com" value="{{ old('email') }}">
                     @error('email')
                         <p class="mt-1 text-xs text-[var(--color-glass-danger)]">{{ $message }}</p>
                     @enderror
@@ -68,10 +68,6 @@
                     Iniciar sesión
                 </button>
             </form>
-
-            <p class="mt-8 text-center text-[var(--color-glass-text-muted)] text-xs">
-                Acceso interno del sistema. Usuario por defecto: <strong>admin@revision.local</strong> / <strong>password</strong>
-            </p>
         </div>
     </div>
 
